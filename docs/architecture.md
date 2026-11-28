@@ -789,6 +789,29 @@ People change both on `/settings/account`, through Better Auth's `/update-user` 
 - **It ends every session,** whatever the request asks, since whoever knew the old password may be
   why it is changing and may be the one asking.
 
+### When a guard cannot read the session
+
+Hooks in front of endpoints of Better Auth's or of a plugin decide by the session the request came
+with: who sees a workspace's invitations, and the tries at a password that one person's sessions
+share in front of changing a password and deleting an account. Each leaves a request with no
+session to the endpoint, which answers 401 by itself. So each steps aside only when it is known
+that nobody is signed in, and reads the session through `sessionOf`
+(`apps/web/src/server/auth/session-of.ts`):
+
+- **No session cookie**, or one this server did not sign, is nobody, and the endpoint answers as
+  it does. Nothing more is asked of the database.
+- **A cookie whose session the database does not have, or has as ended,** is nobody too: the
+  person signed out, or was signed out. That costs one more read, for a request that is refused
+  anyway, and signing in again works as ever.
+- **A cookie whose session could not be read** is refused with 500, like any other request whose
+  query failed, and the reference is in the log. The endpoint is never reached, so nothing is
+  changed and nothing is listed.
+
+With the database answering, a hook reads the session once, as before, and decides as before.
+The signed session cookie is the only thing these endpoints take for a session: there is no
+cookie cache and no bearer plugin, and the tokens and keys of `/mcp` are checked by its own
+gateway.
+
 ## Not built yet
 
 This is where it is going, and it may change. What is above stays as it is: one Worker for the UI,
