@@ -132,6 +132,8 @@ export interface FindingView {
 	title: string;
 	url: string;
 	fixedVersion: string | null;
+	/** Cloudflare's remediation text for an insight; null for dependencies or when none was sent. */
+	remediation: string | null;
 	firstSeenAt: number;
 	lastSeenAt: number;
 	/** When it became news (`finding.raised_at`), which is what "New" counts from. */

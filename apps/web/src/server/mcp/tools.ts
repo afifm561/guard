@@ -96,6 +96,10 @@ const findingSummary = z.looseObject({
 	lastSeenAt: z.string().describe("ISO 8601."),
 	url: z.string().describe("The Cloudflare dashboard, or the advisory on osv.dev."),
 	fixedVersion: z.string().nullable().describe("For a package: the lowest version with the fix."),
+	remediation: z
+		.string()
+		.nullable()
+		.describe("For a Cloudflare insight: what Cloudflare says to do about it."),
 	track: trackLink.nullable().describe("The Track issue it was filed as, if it was."),
 });
 
@@ -115,6 +119,7 @@ function summaryOf(found: FindingView): z.infer<typeof findingSummary> {
 		lastSeenAt: iso(found.lastSeenAt),
 		url: found.url,
 		fixedVersion: found.fixedVersion,
+		remediation: found.remediation,
 		track: found.track && {
 			state: found.track.state,
 			key: found.track.key,

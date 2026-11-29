@@ -423,15 +423,16 @@ async function apply(
 	};
 	const upsert = db.$client.prepare(
 		`INSERT INTO finding (id, organization_id, connection_id, fingerprint, source, severity, kind,
-			subject, title, url, fixed_version, first_seen_at, last_seen_at, raised_at, notified_at)
+			subject, title, url, fixed_version, remediation, first_seen_at, last_seen_at, raised_at, notified_at)
 		SELECT json_extract(value, '$.id'), ?1, ?2, json_extract(value, '$.fingerprint'),
 			json_extract(value, '$.source'), json_extract(value, '$.severity'), json_extract(value, '$.kind'),
 			json_extract(value, '$.subject'), json_extract(value, '$.title'), json_extract(value, '$.url'),
-			json_extract(value, '$.fixedVersion'), ?3, ?3, json_extract(value, '$.raisedAt'), ?5
+			json_extract(value, '$.fixedVersion'), json_extract(value, '$.remediation'), ?3, ?3, json_extract(value, '$.raisedAt'), ?5
 		FROM json_each(?4) WHERE true
 		ON CONFLICT (organization_id, fingerprint) DO UPDATE SET
 			severity = excluded.severity, kind = excluded.kind, subject = excluded.subject,
 			title = excluded.title, url = excluded.url, fixed_version = excluded.fixed_version,
+			remediation = excluded.remediation,
 			last_seen_at = excluded.last_seen_at, raised_at = excluded.raised_at, resolved_at = NULL
 		WHERE finding.connection_id = excluded.connection_id`,
 	);

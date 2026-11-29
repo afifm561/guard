@@ -15,7 +15,7 @@ function insight(fields: Partial<Insight>): Insight {
 		dismissed: false,
 		userClassification: null,
 		detectionMethod: null,
-		resolveText: null,
+		resolveText: "Turn on Always Use HTTPS",
 		resolveUrl: `https://dash.cloudflare.com/${ACCOUNT}/security-center`,
 		zoneTag: null,
 		source: "cloudflare",
@@ -37,6 +37,7 @@ describe("insightFindings", () => {
 			title: "HSTS is off",
 			source: "cloudflare",
 			fixedVersion: null,
+			remediation: "Turn on Always Use HTTPS",
 		});
 	});
 
@@ -122,6 +123,7 @@ describe("dependencyFindings", () => {
 			title: "Prototype pollution",
 			url: "https://osv.dev/vulnerability/GHSA-x",
 			fixedVersion: "4.17.21",
+			remediation: null,
 		});
 		expect(result.unjudged).toEqual(["huge/pnpm-lock.yaml", "old/package-lock.json"]);
 		expect(result.partial).toBe(false);

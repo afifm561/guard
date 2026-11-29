@@ -24,6 +24,7 @@ function finding(n: number, patch: Partial<FindingDetail> = {}): FindingDetail {
 		title: "DMARC is missing or misconfigured",
 		url: "https://dash.cloudflare.com/x",
 		fixedVersion: null,
+		remediation: null,
 		firstSeenAt: Date.UTC(2026, 10, 1),
 		lastSeenAt: Date.UTC(2026, 10, 13),
 		raisedAt: Date.UTC(2026, 10, 1),
