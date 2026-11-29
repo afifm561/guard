@@ -119,6 +119,7 @@ export const finding = sqliteTable(
 		/** The Cloudflare dashboard, or the advisory on osv.dev. */
 		url: text("url").notNull(),
 		fixedVersion: text("fixed_version"),
+		remediation: text("remediation"),
 		firstSeenAt: integer("first_seen_at", { mode: "timestamp_ms" }).notNull(),
 		lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }).notNull(),
 		/**

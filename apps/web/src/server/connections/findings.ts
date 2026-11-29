@@ -20,10 +20,13 @@ export interface PresentFinding {
 	title: string;
 	url: string;
 	fixedVersion: string | null;
+	/** Cloudflare's own remediation text for an insight; null when it sent none. */
+	remediation: string | null;
 }
 
 const MAX_TITLE = 300;
 const MAX_SUBJECT = 500;
+const MAX_REMEDIATION = 1000;
 
 const cut = (text: string, max: number) =>
 	text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -61,6 +64,7 @@ export async function insightFindings(
 					title: insightTitle(insight.issueClass),
 					url: insight.resolveUrl,
 					fixedVersion: null,
+					remediation: insight.resolveText ? cut(insight.resolveText, MAX_REMEDIATION) : null,
 				}),
 			),
 		),
@@ -120,6 +124,7 @@ export async function dependencyFindings(scan: RepositoryScan): Promise<Reposito
 				title: cut(item.advisory.summary, MAX_TITLE),
 				url: item.advisory.url,
 				fixedVersion: highestFix(item.versions.map(({ fixed }) => fixed)),
+				remediation: null,
 			});
 		}
 	}

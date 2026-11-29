@@ -186,6 +186,7 @@ export function spikeFinding(
 		title: `Blocked and challenged requests on ${zone.name} ${how}`,
 		url: `https://dash.cloudflare.com/${accountId}/${encodeURIComponent(zone.name)}/security/analytics/events`,
 		fixedVersion: null,
+		remediation: null,
 	};
 }
 

@@ -419,6 +419,7 @@ function FindingRow({
 					)}
 				</div>
 			</div>
+			{finding.remediation && <p className="wrap-anywhere text-sm">{finding.remediation}</p>}
 			<p className="text-xs text-muted-foreground">
 				{TEXT.connection(finding.connectionName)} ·{" "}
 				<span title={formatDateTime(finding.firstSeenAt)}>
