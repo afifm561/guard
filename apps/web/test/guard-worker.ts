@@ -125,7 +125,8 @@ export async function startGuard(
 	const modules = builtModules();
 	// Pause at the claim or on either side of the approval batch, while D1 still executes the writes.
 	if (sourceBatch || beforeClaim) {
-		const entry = modules.find((module) => module.path.endsWith("/index.js"));
+		const entryPath = join(serverDir, "index.js");
+		const entry = modules.find((module) => module.path === entryPath);
 		if (!entry) throw new Error("Missing Worker entry");
 		entry.contents = `import "./batch-observer.js";\n${readFileSync(entry.path, "utf8")}`;
 		modules.push({
