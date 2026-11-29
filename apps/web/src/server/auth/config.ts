@@ -1,7 +1,7 @@
 import { mcp } from "@better-auth/mcp";
 import type { BetterAuthRateLimitOptions } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { betterAuth } from "better-auth/minimal";
 import { jwt, organization } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
@@ -27,6 +27,7 @@ import {
 	signsInThroughProvider,
 } from "./oidc-sign-in";
 import { passwordTries, tellOfSpentTries } from "./password-tries";
+import { sessionOf } from "./session-of";
 
 export interface AuthConfig {
 	db: Database;
@@ -211,7 +212,7 @@ export function createAuth(config: AuthConfig) {
 				// Better Auth lets every member list invitations. Where accounts cannot verify their
 				// email (a server without email), an invitation's id is enough to accept it with a
 				// new account under the invited address, so only those who can invite see the ids.
-				const session = await getSessionFromCtx(ctx);
+				const session = await sessionOf(ctx);
 				const organizationId: unknown =
 					ctx.query?.organizationId ?? session?.session.activeOrganizationId;
 				if (!session || typeof organizationId !== "string") return;
