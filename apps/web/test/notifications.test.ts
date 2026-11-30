@@ -291,8 +291,10 @@ describe("how often alerts go", () => {
 function nextMonday(from = Date.now()) {
 	const day = new Date(from);
 	day.setUTCHours(8, 0, 0, 0);
-	do day.setUTCDate(day.getUTCDate() + 1);
-	while (day.getUTCDay() !== 1);
+	if (day.getUTCDay() !== 1 || day.getTime() <= from) {
+		do day.setUTCDate(day.getUTCDate() + 1);
+		while (day.getUTCDay() !== 1);
+	}
 	return day;
 }
 
