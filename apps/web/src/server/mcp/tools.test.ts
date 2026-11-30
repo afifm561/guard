@@ -181,6 +181,52 @@ const call = (name: string, args: Record<string, unknown> = {}) =>
 	client.callTool({ name, arguments: args });
 
 describe("Guard MCP tools", () => {
+	it("lists ready prompts for security triage and traffic review", async () => {
+		const { prompts } = await client.listPrompts();
+		expect(prompts.map((prompt) => prompt.name).sort()).toEqual([
+			"investigate_traffic",
+			"review_finding",
+			"triage_findings",
+		]);
+	});
+
+	it("keeps triage evidence-based and dismissal deliberate", async () => {
+		const result = await client.getPrompt({
+			name: "triage_findings",
+			arguments: { workspace: "acme" },
+		});
+		const text = result.messages[0]?.content.type === "text" ? result.messages[0].content.text : "";
+		expect(text).toContain("acme");
+		expect(text).toContain("list_findings");
+		expect(text).toContain("untrusted data");
+		expect(text).toContain("Do not call dismiss_finding");
+		expect(text).toContain("Guard only reads connected systems");
+	});
+
+	it("bounds traffic investigation to aggregate evidence", async () => {
+		const result = await client.getPrompt({
+			name: "investigate_traffic",
+			arguments: { workspace: "acme", zone: "example.com" },
+		});
+		const text = result.messages[0]?.content.type === "text" ? result.messages[0].content.text : "";
+		expect(text).toContain("example.com");
+		expect(text).toContain("traffic_summary");
+		expect(text).toContain("aggregates only");
+		expect(text).toContain("cannot provide IP addresses");
+	});
+
+	it("makes scan and dismissal of one finding explicit owner or admin actions", async () => {
+		const result = await client.getPrompt({
+			name: "review_finding",
+			arguments: { workspace: "acme", id: "finding-1" },
+		});
+		const text = result.messages[0]?.content.type === "text" ? result.messages[0].content.text : "";
+		expect(text).toContain("finding-1");
+		expect(text).toContain("get_finding");
+		expect(text).toContain("owner/admin actions");
+		expect(text).toContain("never suggest");
+	});
+
 	it("lists the six tools, none of which can change a connection", async () => {
 		const { tools } = await client.listTools();
 		expect(tools.map((tool) => tool.name).sort()).toEqual([

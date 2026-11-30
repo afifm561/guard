@@ -46,6 +46,21 @@ JSON config:
 
 For a self-hosted copy, use its own address in place of `https://guard.gateweave.com/mcp`.
 
+## Prompts
+
+The server also answers `prompts/list` and `prompts/get` with three starting points:
+
+| Prompt                | Input                 | What it is for                                                       |
+| --------------------- | --------------------- | -------------------------------------------------------------------- |
+| `triage_findings`     | `workspace`?          | Review open findings and propose what to fix, investigate or dismiss |
+| `investigate_traffic` | `workspace`?, `zone`? | Explain WAF and bot movement from aggregate evidence                 |
+| `review_finding`      | `workspace`?, `id`?   | Read one finding and choose the smallest safe next step              |
+
+A prompt is static guidance: it names the Guard tools to use and asks for missing workspace,
+finding or zone context. It carries no workspace data or token. Its cautions do not replace the
+server's own checks: scanning and dismissing still need an owner or admin, and Guard never changes
+a connected Cloudflare account or repository.
+
 ## Tools
 
 Every tool but `list_workspaces` takes the workspace's slug as `workspace`; `list_workspaces` gives it. A `?`
