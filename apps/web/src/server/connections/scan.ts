@@ -506,10 +506,15 @@ export async function scanDue(
 	let scanned = 0;
 	let failed = 0;
 	for (const { id } of results) {
-		const run = await runScan(deps, id, { onlyDue: true, now });
-		if (run.state !== "recorded") continue;
-		scanned++;
-		if (run.result.outcome !== "ok") failed++;
+		try {
+			const run = await runScan(deps, id, { onlyDue: true, now });
+			if (run.state !== "recorded") continue;
+			scanned++;
+			if (run.result.outcome !== "ok") failed++;
+		} catch (error) {
+			failed++;
+			console.error(`scan: claim ${error instanceof Error ? error.name : "failure"}`);
+		}
 	}
 	return { scanned, failed };
 }

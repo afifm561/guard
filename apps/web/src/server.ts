@@ -79,11 +79,19 @@ export default {
 	async scheduled(controller) {
 		const startedAt = Date.now();
 		if (controller.cron === SCAN_CRON) {
-			const scans = await scanDue({ db, settings: env });
-			// Counts only: a connection's name or target is the workspace's own business.
-			if (scans.scanned > 0) console.log(`scans: ${JSON.stringify(scans)}`);
-			const reports = await reportDue(db, env);
-			if (reports.connections > 0) console.log(`reports: ${JSON.stringify(reports)}`);
+			try {
+				const scans = await scanDue({ db, settings: env });
+				// Counts only: a connection's name or target is the workspace's own business.
+				if (scans.scanned > 0) console.log(`scans: ${JSON.stringify(scans)}`);
+			} catch {
+				console.error("scans: failed");
+			}
+			try {
+				const reports = await reportDue(db, env);
+				if (reports.connections > 0) console.log(`reports: ${JSON.stringify(reports)}`);
+			} catch {
+				console.error("reports: failed");
+			}
 			await notify(controller.scheduledTime);
 			return;
 		}
