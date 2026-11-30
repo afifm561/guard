@@ -306,6 +306,11 @@ describe("the weekly summary", () => {
 		({ world } = fixture);
 		connectionId = fixture.connection.id;
 		monday = nextMonday();
+		// On Monday before 08:00 the next one is a whole week away, older than the digest's window.
+		await world.guard.db
+			.prepare("UPDATE finding SET raised_at = ?1")
+			.bind(monday.getTime() - DAY)
+			.run();
 	});
 	afterAll(async () => {
 		await world?.dispose();
