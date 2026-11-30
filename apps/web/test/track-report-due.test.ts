@@ -26,7 +26,7 @@ describe("hourly Track reporting", () => {
 			.bind(id)
 			.first<{ answered_at: number; retry_at: number | null }>();
 
-	async function connect(count: number) {
+	async function connect(count: number, severity = "Moderate") {
 		world.upstream.addAccount(
 			ACCOUNT_ID,
 			token,
@@ -34,7 +34,7 @@ describe("hourly Track reporting", () => {
 				id: String(index),
 				issue_class: "dmarc",
 				subject: `zone-${index}.test`,
-				severity: "Moderate",
+				severity,
 			})),
 		);
 		return (await world.connectCloudflare(ACCOUNT_ID, token)).connection.id;
@@ -217,5 +217,47 @@ describe("hourly Track reporting", () => {
 			'reports: {"connections":4,"sent":150}',
 			'reports: {"connections":1,"sent":40}',
 		]);
+	});
+	it("scans another connection, reports and alerts when one scan claim fails", async () => {
+		const broken = await connect(1, "Critical");
+		expect((await save(broken)).status).toBe(200);
+		const db = world.guard.db;
+		const other = "scan-after-claim-failure";
+		await db
+			.prepare(`INSERT INTO connection (id, organization_id, kind, target, name, token_sealed, token_hint, added_by, added_at, next_scan_at)
+				SELECT ?, organization_id, kind, ?, ?, token_sealed, token_hint, added_by, added_at, next_scan_at FROM connection WHERE id=?`)
+			.bind(other, "f".repeat(32), other, broken)
+			.run();
+		await db.batch([
+			db.prepare("UPDATE connection SET next_scan_at=0 WHERE id IN (?, ?)").bind(broken, other),
+			db
+				.prepare(
+					"UPDATE finding SET track_state=NULL, source_state='cleared', source_severity='low' WHERE connection_id=?",
+				)
+				.bind(broken),
+		]);
+		await db
+			.prepare(`CREATE TRIGGER refuse_scan_claim BEFORE UPDATE OF scan_started_at ON connection
+				WHEN OLD.id = '${broken}'
+				BEGIN SELECT RAISE(ABORT, 'fixture refused the scan claim'); END`)
+			.run();
+		const scansBefore = await db.prepare("SELECT count(*) AS n FROM scan").first<{ n: number }>();
+		const eventsBefore = world.upstream.track.events.length;
+		const emailsBefore = (await world.guard.emails()).length;
+
+		try {
+			await run(Date.now());
+		} finally {
+			await db.prepare("DROP TRIGGER refuse_scan_claim").run();
+		}
+
+		const scansAfter = await db.prepare("SELECT count(*) AS n FROM scan").first<{ n: number }>();
+		expect((scansAfter?.n ?? 0) - (scansBefore?.n ?? 0)).toBe(1);
+		expect(world.upstream.track.events).toHaveLength(eventsBefore + 1);
+		expect(await world.guard.emails()).toHaveLength(emailsBefore + 1);
+		expect(reports()).toEqual(['reports: {"connections":1,"sent":1}']);
+		expect(world.guard.logs.some(({ message }) => message === "scan: claim DatabaseError")).toBe(
+			true,
+		);
 	});
 });
