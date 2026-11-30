@@ -94,11 +94,20 @@ describe("FindingAction and FindingFilters", () => {
 			status: undefined,
 		});
 		expect(
-			FindingFilters.parse({ severity: "high", source: "dependency", status: "resolved" }),
+			FindingFilters.parse({
+				severity: "high",
+				source: "dependency",
+				status: "resolved",
+				page: "2",
+			}),
 		).toEqual({
 			severity: "high",
 			source: "dependency",
 			status: "resolved",
+			page: 2,
 		});
+		for (const page of ["0", "1.5", "tomorrow"]) {
+			expect(FindingFilters.parse({ page }).page).toBeUndefined();
+		}
 	});
 });

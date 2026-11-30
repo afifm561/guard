@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { and, count, eq, gt, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import type { z } from "zod";
 import {
+	FINDINGS_PER_PAGE,
 	FindingAction,
 	type FindingFilters,
 	type FindingStatus,
@@ -18,8 +19,8 @@ import { appOrigin } from "../origin";
 import { fileFinding } from "../track/filing";
 import { reportAfterChange } from "../track/report";
 
-/** The most findings a page lists. A scan of a repository with more is a problem to fix at its root. */
-export const MAX_LISTED_FINDINGS = 500;
+/** The most findings a page lists. */
+export const MAX_LISTED_FINDINGS = FINDINGS_PER_PAGE;
 
 /** The same whether the workspace doesn't exist or the caller isn't in it. */
 const notFound = () => answer({ ok: false, error: "Not found" }, 404);
@@ -55,7 +56,10 @@ export async function listFindings(
 	filters: z.output<typeof FindingFilters>,
 ): Promise<FindingsPage | null> {
 	const member = await currentMember(slug);
-	return member && findingsOf(member, filters);
+	if (!member) return null;
+	return findingsOf(member, filters, {
+		offset: ((filters.page ?? 1) - 1) * MAX_LISTED_FINDINGS,
+	});
 }
 
 /** The same list for someone already known to belong, which is where an assistant's access begins. */

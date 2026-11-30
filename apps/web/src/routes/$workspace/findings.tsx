@@ -17,6 +17,7 @@ import { isAdminRole, useMyRole, useWorkspace } from "#/components/workspace/con
 import { Notice } from "#/components/workspace/notice";
 import {
 	changeFindings,
+	FINDINGS_PER_PAGE,
 	FindingFilters,
 	type FindingSeverity,
 	type FindingSource,
@@ -67,8 +68,12 @@ const TEXT = {
 		FindingStatus,
 		string
 	>,
-	showing: (shown: string, total: string) => `Showing ${shown} of ${total}.`,
+	showing: (first: string, last: string, total: string) => `Showing ${first}–${last} of ${total}.`,
 	count: (total: string) => `${total} found.`,
+	pages: "Pages",
+	previous: "Previous",
+	next: "Next",
+	page: (page: string) => `Page ${page}`,
 	firstSeen: (when: string) => `First seen ${when}`,
 	connection: (name: string) => `From ${name}`,
 	fixedIn: (version: string) => `Fixed in ${version}`,
@@ -169,6 +174,12 @@ function FindingsPage() {
 
 	const status = filters.status ?? "open";
 	const filtered = filters.severity !== undefined || filters.source !== undefined;
+	const pageNumber = filters.page ?? 1;
+	const first = (pageNumber - 1) * FINDINGS_PER_PAGE + 1;
+	const last = (pageNumber - 1) * FINDINGS_PER_PAGE + page.findings.length;
+	const hasPrevious = pageNumber > 1;
+	const hasNext = last < page.total;
+	const searchPage = (page: number) => (page > 1 ? page : undefined);
 	return (
 		<div className="mx-auto max-w-4xl space-y-6 px-4 py-10 sm:px-6">
 			<h1 className="text-xl font-semibold tracking-tight">{TEXT.title}</h1>
@@ -182,6 +193,7 @@ function FindingsPage() {
 							search: (prev) => ({
 								...prev,
 								severity: (value || undefined) as FindingSeverity | undefined,
+								page: undefined,
 							}),
 						})
 					}
@@ -195,6 +207,7 @@ function FindingsPage() {
 							search: (prev) => ({
 								...prev,
 								source: (value || undefined) as FindingSource | undefined,
+								page: undefined,
 							}),
 						})
 					}
@@ -205,7 +218,9 @@ function FindingsPage() {
 					options={STATUSES.map((value) => [value, TEXT.statuses[value]])}
 					anyLabel={null}
 					onChange={(value) =>
-						navigate({ search: (prev) => ({ ...prev, status: value as FindingStatus }) })
+						navigate({
+							search: (prev) => ({ ...prev, status: value as FindingStatus, page: undefined }),
+						})
 					}
 				/>
 			</form>
@@ -217,7 +232,7 @@ function FindingsPage() {
 				<>
 					<p className="text-sm text-muted-foreground">
 						{page.total > page.findings.length
-							? TEXT.showing(formatNumber(page.findings.length), formatNumber(page.total))
+							? TEXT.showing(formatNumber(first), formatNumber(last), formatNumber(page.total))
 							: TEXT.count(formatNumber(page.total))}
 					</p>
 					{!page.track.configured && !page.track.sourceMode && status === "open" && (
@@ -233,6 +248,35 @@ function FindingsPage() {
 							/>
 						))}
 					</ul>
+					{(hasPrevious || hasNext) && (
+						<nav aria-label={TEXT.pages} className="flex items-center justify-between text-sm">
+							{hasPrevious ? (
+								<Link
+									to="/$workspace/findings"
+									params={{ workspace: slug }}
+									search={(prev) => ({ ...prev, page: searchPage(pageNumber - 1) })}
+									className="underline underline-offset-2"
+								>
+									{TEXT.previous}
+								</Link>
+							) : (
+								<span />
+							)}
+							<span className="text-muted-foreground">{TEXT.page(formatNumber(pageNumber))}</span>
+							{hasNext ? (
+								<Link
+									to="/$workspace/findings"
+									params={{ workspace: slug }}
+									search={(prev) => ({ ...prev, page: pageNumber + 1 })}
+									className="underline underline-offset-2"
+								>
+									{TEXT.next}
+								</Link>
+							) : (
+								<span />
+							)}
+						</nav>
+					)}
 				</>
 			)}
 		</div>
