@@ -17,6 +17,6 @@ it("refuses a GET to the invitation preview server function", async () => {
 		headers: { "x-tsr-serverFn": "true", accept: "application/json", origin },
 	});
 
-	expect(response.status).not.toBe(200);
+	expect(response.status).toBe(405);
 	expect(await response.text()).not.toContain("invitation");
 });
