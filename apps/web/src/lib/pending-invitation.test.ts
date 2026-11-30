@@ -4,6 +4,7 @@ import {
 	clearPendingInvitation,
 	invitationForPage,
 	invitationIdFromHash,
+	openInvitationLink,
 	readPendingInvitation,
 	rememberPendingInvitation,
 } from "./pending-invitation";
@@ -95,5 +96,71 @@ describe("pending invitation storage", () => {
 		stubStorage();
 		rememberPendingInvitation("invitation-1", 1_000);
 		expect(readPendingInvitation(1_000 + 8 * 24 * 60 * 60 * 1000)).toBeUndefined();
+	});
+});
+
+describe("openInvitationLink", () => {
+	function memoryStorage() {
+		const values = new Map<string, string>();
+		return {
+			values,
+			getItem: (key: string) => values.get(key) ?? null,
+			setItem: (key: string, value: string) => void values.set(key, value),
+			removeItem: (key: string) => void values.delete(key),
+		};
+	}
+
+	it("keeps a fragment, clears the address once and returns the id", () => {
+		const storage = memoryStorage();
+		let clears = 0;
+		expect(openInvitationLink("#fresh", storage, () => clears++, 1_000)).toEqual({
+			kind: "invitation",
+			invitationId: "fresh",
+			handoffFailed: false,
+		});
+		expect(clears).toBe(1);
+		expect(storage.values.size).toBe(1);
+	});
+
+	it("keeps a missing fragment neutral and does not rewrite the address", () => {
+		let clears = 0;
+		expect(openInvitationLink("", memoryStorage(), () => clears++)).toEqual({ kind: "missing" });
+		expect(clears).toBe(0);
+	});
+
+	it("clears a malformed fragment and its stored fallback", () => {
+		const storage = memoryStorage();
+		rememberPendingInvitation("stored", 1_000);
+		vi.stubGlobal("window", {
+			localStorage: storage,
+		});
+		rememberPendingInvitation("stored", 1_000);
+		let clears = 0;
+		expect(openInvitationLink("#a/b", storage, () => clears++, 1_001)).toEqual({
+			kind: "malformed",
+		});
+		expect(clears).toBe(1);
+		expect(storage.values.size).toBe(0);
+	});
+
+	it("keeps the in-memory id when storage refuses the handoff", () => {
+		const blocked = {
+			getItem: () => {
+				throw new Error("blocked");
+			},
+			setItem: () => {
+				throw new Error("blocked");
+			},
+			removeItem: () => {
+				throw new Error("blocked");
+			},
+		};
+		let clears = 0;
+		expect(openInvitationLink("#fresh", blocked, () => clears++)).toEqual({
+			kind: "invitation",
+			invitationId: "fresh",
+			handoffFailed: true,
+		});
+		expect(clears).toBe(1);
 	});
 });
