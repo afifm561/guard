@@ -6,6 +6,7 @@ import { betterAuth } from "better-auth/minimal";
 import { jwt, organization } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { and, count, eq, gt } from "drizzle-orm";
+import { invitationLink } from "../../lib/invitation-link";
 import { slugProblem } from "../../lib/slug";
 import type { Database } from "../db";
 import { schema } from "../db";
@@ -286,7 +287,7 @@ export function createAuth(config: AuthConfig) {
 							...invitationEmail({
 								inviter: { name: inviter.user.name, email: inviter.user.email },
 								workspace: organization.name,
-								url: new URL(`/invite/${encodeURIComponent(id)}`, origin).href,
+								url: invitationLink(origin, id),
 								expiresAt: new Date(invitation.expiresAt).getTime(),
 							}),
 						});

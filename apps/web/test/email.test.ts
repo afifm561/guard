@@ -153,7 +153,7 @@ describe("invitations", () => {
 			"Maya Chen invited you to Acme & <Co> on Gateweave Guard",
 		);
 		expect(email.from).toEqual(EMAIL_FROM);
-		const link = `${origin}/invite/${invitationId}`;
+		const link = `${origin}/invite#${invitationId}`;
 		expect(email.text).toContain(link);
 		expect(email.text).toContain("maya@example.com");
 		expect(email.html).toContain(`href="${link}"`);
@@ -161,6 +161,12 @@ describe("invitations", () => {
 		expect(email.html).not.toContain("<Co>");
 		expect(await emailsTo("lena@example.com")).toEqual([]);
 		expect(guard.outbound).toEqual([]);
+
+		const legacy = await guard.fetch(`${origin}/invite/${encodeURIComponent(invitationId)}`);
+		expect(legacy.status).toBe(200);
+		const html = await legacy.text();
+		expect(html).toContain("diego@example.com");
+		expect(html).toContain("Create an account");
 	});
 });
 
@@ -193,7 +199,7 @@ describe("email verification", () => {
 				name: "Ravi Patel",
 				email: "ravi@example.com",
 				password: "a-long-test-password",
-				callbackURL: `/invite/${invitationId}`,
+				callbackURL: "/invite",
 			},
 		});
 		const ravi = cookieOf(signedUp);
@@ -210,7 +216,7 @@ describe("email verification", () => {
 
 		const opened = await guard.fetch(link, { headers: { "cf-connecting-ip": client } });
 		expect(opened.status).toBe(302);
-		expect(opened.headers.get("location")).toBe(`/invite/${invitationId}`);
+		expect(opened.headers.get("location")).toBe("/invite");
 		const verified = cookieOf(opened) || ravi;
 
 		const accepted = await authApi("/organization/accept-invitation", {
