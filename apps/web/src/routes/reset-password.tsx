@@ -7,6 +7,7 @@ import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { authClient } from "#/lib/auth-client";
+import { resetOutcomeForLink, selectResetToken } from "#/lib/reset-password-link";
 import { getLegalLinks } from "#/lib/session";
 import { useDocumentTitle } from "#/lib/title";
 
@@ -30,7 +31,7 @@ function ResetPasswordPage() {
 	const legal = Route.useLoaderData();
 	// Only the browser can read the fragment, so until this has run there is nothing to say.
 	const [passedOn, setPassedOn] = useState<string | null | undefined>(undefined);
-	const token = passedOn ?? emailed;
+	const token = selectResetToken(passedOn, emailed);
 	const [expired, setExpired] = useState(false);
 	const [done, setDone] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -38,7 +39,14 @@ function ResetPasswordPage() {
 	useDocumentTitle("Choose a new password");
 
 	useEffect(() => {
-		const readFragment = () => setPassedOn(window.location.hash.slice(1) || null);
+		const readFragment = () => {
+			setPassedOn(window.location.hash.slice(1) || null);
+			// A replacement link in the same tab must not inherit the last link's outcome.
+			const fresh = resetOutcomeForLink();
+			setExpired(fresh.expired);
+			setError(fresh.error);
+			setDone(fresh.done);
+		};
 		readFragment();
 		window.addEventListener("hashchange", readFragment);
 		return () => window.removeEventListener("hashchange", readFragment);
