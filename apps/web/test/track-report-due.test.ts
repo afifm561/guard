@@ -18,8 +18,10 @@ describe("hourly Track reporting", () => {
 	const run = (at: number) => world.guard.runScheduled(0, HOURLY, new Date(at));
 	const reports = () =>
 		world.guard.logs
-			.filter(({ message }) => message.startsWith("reports: "))
+			.filter(({ message }) => /^reports: \{/.test(message))
 			.map(({ message }) => message);
+	const alertEmails = async () =>
+		(await world.guard.emails()).filter((email) => email.subject.includes("serious finding"));
 	const sourceTimes = (id: string) =>
 		world.guard.db
 			.prepare("SELECT answered_at, retry_at FROM track_source WHERE connection_id=?")
@@ -218,6 +220,61 @@ describe("hourly Track reporting", () => {
 			'reports: {"connections":1,"sent":40}',
 		]);
 	});
+	it("reports and alerts when the scan due-query fails", async () => {
+		const id = await connect(1, "Critical");
+		expect((await save(id)).status).toBe(200);
+		const db = world.guard.db;
+		await db
+			.prepare(`UPDATE finding SET track_state=NULL, source_state='cleared', source_severity='low',
+				severity='critical', raised_at=?, notified_at=NULL WHERE connection_id=?`)
+			.bind(Date.now(), id)
+			.run();
+		const eventsBefore = world.upstream.track.events.length;
+		const emailsBefore = (await alertEmails()).length;
+		await db.prepare("ALTER TABLE connection RENAME COLUMN next_scan_at TO scan_due_fixture").run();
+		try {
+			await run(Date.now());
+		} finally {
+			await db
+				.prepare("ALTER TABLE connection RENAME COLUMN scan_due_fixture TO next_scan_at")
+				.run();
+		}
+
+		expect(world.upstream.track.events).toHaveLength(eventsBefore + 1);
+		expect(await alertEmails()).toHaveLength(emailsBefore + 1);
+		expect(reports()).toEqual(['reports: {"connections":1,"sent":1}']);
+		expect(world.guard.logs.some(({ message }) => message === "scans: failed")).toBe(true);
+	});
+
+	it("alerts when the Track report due-query fails", async () => {
+		const id = await connect(1, "Critical");
+		expect((await save(id)).status).toBe(200);
+		const db = world.guard.db;
+		await db
+			.prepare(
+				"UPDATE finding SET severity='critical', raised_at=?, notified_at=NULL WHERE connection_id=?",
+			)
+			.bind(Date.now(), id)
+			.run();
+		const eventsBefore = world.upstream.track.events.length;
+		const emailsBefore = (await alertEmails()).length;
+		await db
+			.prepare("ALTER TABLE track_source RENAME COLUMN answered_at TO answered_fixture")
+			.run();
+		try {
+			await run(Date.now());
+		} finally {
+			await db
+				.prepare("ALTER TABLE track_source RENAME COLUMN answered_fixture TO answered_at")
+				.run();
+		}
+
+		expect(world.upstream.track.events).toHaveLength(eventsBefore);
+		expect(await alertEmails()).toHaveLength(emailsBefore + 1);
+		expect(reports()).toEqual([]);
+		expect(world.guard.logs.some(({ message }) => message === "reports: failed")).toBe(true);
+	});
+
 	it("scans another connection, reports and alerts when one scan claim fails", async () => {
 		const broken = await connect(1, "Critical");
 		expect((await save(broken)).status).toBe(200);
@@ -232,9 +289,10 @@ describe("hourly Track reporting", () => {
 			db.prepare("UPDATE connection SET next_scan_at=0 WHERE id IN (?, ?)").bind(broken, other),
 			db
 				.prepare(
-					"UPDATE finding SET track_state=NULL, source_state='cleared', source_severity='low' WHERE connection_id=?",
+					`UPDATE finding SET track_state=NULL, source_state='cleared', source_severity='low',
+					severity='critical', raised_at=?, notified_at=NULL WHERE connection_id=?`,
 				)
-				.bind(broken),
+				.bind(Date.now(), broken),
 		]);
 		await db
 			.prepare(`CREATE TRIGGER refuse_scan_claim BEFORE UPDATE OF scan_started_at ON connection
@@ -243,7 +301,7 @@ describe("hourly Track reporting", () => {
 			.run();
 		const scansBefore = await db.prepare("SELECT count(*) AS n FROM scan").first<{ n: number }>();
 		const eventsBefore = world.upstream.track.events.length;
-		const emailsBefore = (await world.guard.emails()).length;
+		const emailsBefore = (await alertEmails()).length;
 
 		try {
 			await run(Date.now());
@@ -254,7 +312,7 @@ describe("hourly Track reporting", () => {
 		const scansAfter = await db.prepare("SELECT count(*) AS n FROM scan").first<{ n: number }>();
 		expect((scansAfter?.n ?? 0) - (scansBefore?.n ?? 0)).toBe(1);
 		expect(world.upstream.track.events).toHaveLength(eventsBefore + 1);
-		expect(await world.guard.emails()).toHaveLength(emailsBefore + 1);
+		expect(await alertEmails()).toHaveLength(emailsBefore + 1);
 		expect(reports()).toEqual(['reports: {"connections":1,"sent":1}']);
 		expect(world.guard.logs.some(({ message }) => message === "scan: claim DatabaseError")).toBe(
 			true,
