@@ -22,6 +22,7 @@ export function InvitationResult({
 	legal,
 	linkError,
 	returnTo,
+	handoffFailed = false,
 	onFinished,
 }: {
 	invitationId: string;
@@ -29,6 +30,7 @@ export function InvitationResult({
 	legal: LegalLinksType | undefined;
 	linkError?: string | undefined;
 	returnTo: string;
+	handoffFailed?: boolean;
 	onFinished?: () => void;
 }) {
 	const { invitation, viewer, verificationRequired } = preview;
@@ -56,6 +58,7 @@ export function InvitationResult({
 			legal={legal}
 			linkError={linkError}
 			returnTo={returnTo}
+			handoffFailed={handoffFailed}
 			onFinished={onFinished}
 		/>
 	);
@@ -69,6 +72,7 @@ function ValidInvitation({
 	legal,
 	linkError,
 	returnTo,
+	handoffFailed,
 	onFinished,
 }: {
 	invitationId: string;
@@ -78,6 +82,7 @@ function ValidInvitation({
 	legal: LegalLinksType | undefined;
 	linkError?: string | undefined;
 	returnTo: string;
+	handoffFailed: boolean;
 	onFinished?: () => void;
 }) {
 	const router = useRouter();
@@ -90,6 +95,13 @@ function ValidInvitation({
 			to join as {role}. The invitation expires {formatRelative(invitation.expiresAt)}.
 		</p>
 	);
+
+	const handoffWarning = handoffFailed ? (
+		<p className="text-sm text-amber-700 dark:text-amber-400">
+			This browser could not keep the invitation for sign-in or verification. Open your invitation
+			link again in this browser if you leave this page.
+		</p>
+	) : null;
 
 	async function switchAccount() {
 		setPending(true);
@@ -130,6 +142,7 @@ function ValidInvitation({
 		return (
 			<InvitationCard legal={legal} title={title}>
 				{intro}
+				{handoffWarning}
 				<div className="space-y-2">
 					<Button asChild className="w-full">
 						<Link
@@ -153,6 +166,7 @@ function ValidInvitation({
 		return (
 			<InvitationCard legal={legal} title={title}>
 				{intro}
+				{handoffWarning}
 				<p className="text-sm">
 					You are signed in as <span className="font-medium">{viewer.email}</span>. Sign in with{" "}
 					{invitation.email} to accept.
@@ -168,6 +182,7 @@ function ValidInvitation({
 		return (
 			<InvitationCard legal={legal} title={title}>
 				{intro}
+				{handoffWarning}
 				<p className="text-sm">
 					{linkError ? "That link has expired or was already used. " : ""}
 					To join, confirm that {invitation.email} is yours. We email it a link that brings you back
@@ -181,6 +196,7 @@ function ValidInvitation({
 	return (
 		<InvitationCard legal={legal} title={title}>
 			{intro}
+			{handoffWarning}
 			<div className="space-y-2">
 				<Button className="w-full" onClick={accept} disabled={pending}>
 					Join {invitation.workspaceName}
