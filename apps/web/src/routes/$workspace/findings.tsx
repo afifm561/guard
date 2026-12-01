@@ -174,7 +174,7 @@ function FindingsPage() {
 
 	const status = filters.status ?? "open";
 	const filtered = filters.severity !== undefined || filters.source !== undefined;
-	const pageNumber = filters.page ?? 1;
+	const pageNumber = page.page;
 	const first = (pageNumber - 1) * FINDINGS_PER_PAGE + 1;
 	const last = (pageNumber - 1) * FINDINGS_PER_PAGE + page.findings.length;
 	const hasPrevious = pageNumber > 1;

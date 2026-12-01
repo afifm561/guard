@@ -157,6 +157,8 @@ export interface FindingsPage {
 	findings: FindingView[];
 	/** How many findings match, which may be more than are listed. */
 	total: number;
+	/** The page listed, moved back to the last available one when the asked page no longer exists. */
+	page: number;
 	/** When this member last opened Findings: what "New" is measured from. */
 	seenAt: number;
 	/** The server's time for this answer, which the page hands back to say it has looked. */

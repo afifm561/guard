@@ -71,4 +71,27 @@ describe("paging findings", () => {
 		expect(secondPage.text).toContain("Previous");
 		expect(secondPage.text).toContain("Page 2");
 	});
+
+	it("normalizes a page emptied by an ordinary dismissal, retaining the filters", async () => {
+		const before = (await world.findings("page=2")).body;
+		const only = before.findings[0];
+		expect(only?.title).toBe("Finding 0");
+		const dismissed = await world.changeFinding(world.owner, {
+			action: "dismiss",
+			id: only?.id ?? "",
+			reason: "Accepted for this test",
+		});
+		expect(dismissed.body).toMatchObject({ ok: true });
+
+		const normalized = (await world.findings("severity=low&page=2")).body;
+		expect(normalized.total).toBe(ROWS - 1);
+		expect(normalized.page).toBe(1);
+		expect(normalized.findings).toHaveLength(500);
+
+		const page = await world.page(`/${world.slug}/findings?severity=low&page=2`);
+		expect(page.status).toBe(200);
+		expect(page.text).toContain("500 found.");
+		expect(page.text).not.toContain("No findings match.");
+		expect(page.text).not.toContain("Page 2");
+	});
 });
