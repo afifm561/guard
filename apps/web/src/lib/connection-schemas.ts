@@ -86,10 +86,14 @@ export const FindingAction = z.discriminatedUnion("action", [
 
 export type FindingActionInput = z.input<typeof FindingAction>;
 
+/** How many findings one page of the workspace's Findings screen lists. */
+export const FINDINGS_PER_PAGE = 500;
+
 export const FindingFilters = z.object({
 	severity: z.enum(["critical", "high", "moderate", "low", "unknown"]).optional().catch(undefined),
 	source: z.enum(["cloudflare", "dependency"]).optional().catch(undefined),
 	status: z.enum(["open", "resolved", "dismissed"]).optional().catch(undefined),
+	page: z.coerce.number().int().min(1).optional().catch(undefined),
 });
 
 export type FindingFiltersInput = z.input<typeof FindingFilters>;
@@ -153,6 +157,8 @@ export interface FindingsPage {
 	findings: FindingView[];
 	/** How many findings match, which may be more than are listed. */
 	total: number;
+	/** The page listed, moved back to the last available one when the asked page no longer exists. */
+	page: number;
 	/** When this member last opened Findings: what "New" is measured from. */
 	seenAt: number;
 	/** The server's time for this answer, which the page hands back to say it has looked. */

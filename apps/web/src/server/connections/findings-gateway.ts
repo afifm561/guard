@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { and, count, eq, gt, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import type { z } from "zod";
 import {
+	FINDINGS_PER_PAGE,
 	FindingAction,
 	type FindingFilters,
 	type FindingStatus,
@@ -18,8 +19,8 @@ import { appOrigin } from "../origin";
 import { fileFinding } from "../track/filing";
 import { reportAfterChange } from "../track/report";
 
-/** The most findings a page lists. A scan of a repository with more is a problem to fix at its root. */
-export const MAX_LISTED_FINDINGS = 500;
+/** The most findings a page lists. */
+export const MAX_LISTED_FINDINGS = FINDINGS_PER_PAGE;
 
 /** The same whether the workspace doesn't exist or the caller isn't in it. */
 const notFound = () => answer({ ok: false, error: "Not found" }, 404);
@@ -55,7 +56,8 @@ export async function listFindings(
 	filters: z.output<typeof FindingFilters>,
 ): Promise<FindingsPage | null> {
 	const member = await currentMember(slug);
-	return member && findingsOf(member, filters);
+	if (!member) return null;
+	return findingsOf(member, filters);
 }
 
 /** The same list for someone already known to belong, which is where an assistant's access begins. */
@@ -85,7 +87,15 @@ export async function findingsOf(
 		window.newOnly ? gt(finding.raisedAt, seenAt) : undefined,
 	);
 
-	const [rows, total, connections, integration] = await Promise.all([
+	const countRows = await db.select({ n: count() }).from(finding).where(where).get();
+	const total = countRows?.n ?? 0;
+	const page =
+		window.offset === undefined
+			? Math.min(filters.page ?? 1, Math.max(1, Math.ceil(total / MAX_LISTED_FINDINGS)))
+			: Math.floor((window.offset ?? 0) / MAX_LISTED_FINDINGS) + 1;
+	const offset = window.offset ?? (page - 1) * MAX_LISTED_FINDINGS;
+
+	const [rows, connections, integration] = await Promise.all([
 		db
 			.select({
 				id: finding.id,
@@ -120,9 +130,8 @@ export async function findingsOf(
 				finding.id,
 			)
 			.limit(window.limit ?? MAX_LISTED_FINDINGS)
-			.offset(window.offset ?? 0)
+			.offset(offset)
 			.all(),
-		db.select({ n: count() }).from(finding).where(where).get(),
 		db
 			.select({ n: count() })
 			.from(connection)
@@ -137,7 +146,8 @@ export async function findingsOf(
 
 	return {
 		hasConnections: (connections?.n ?? 0) > 0,
-		total: total?.n ?? 0,
+		total,
+		page,
 		seenAt,
 		loadedAt,
 		track: {
