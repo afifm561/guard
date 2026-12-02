@@ -1,4 +1,5 @@
-const STORAGE_KEY = "gateweave.guard.pendingInvitation";
+const LEGACY_STORAGE_KEY = "gateweave.guard.pendingInvitation";
+const STORAGE_PREFIX = `${LEGACY_STORAGE_KEY}.`;
 const LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface StoredInvitation {
@@ -12,6 +13,15 @@ function storage(): Storage | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+function keyFor(flow: string | undefined): string {
+	return flow ? `${STORAGE_PREFIX}${flow}` : LEGACY_STORAGE_KEY;
+}
+
+/** A random, non-secret handle for one invitation's path through sign-in and verification. */
+export function newInvitationFlow(): string {
+	return globalThis.crypto.randomUUID();
 }
 
 /** The invitation id in a fragment, decoded and bounded like the server-side validator. */
@@ -40,28 +50,38 @@ export function invitationForPage(hash: string, stored: string | undefined): Inv
 
 type InvitationStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-function rememberIn(storage: InvitationStorage | undefined, id: string, now: number): boolean {
+function rememberIn(
+	storage: InvitationStorage | undefined,
+	id: string,
+	flow: string | undefined,
+	now: number,
+): boolean {
 	const value: StoredInvitation = { id, expiresAt: now + LIFETIME_MS };
 	try {
-		storage?.setItem(STORAGE_KEY, JSON.stringify(value));
+		if (!storage) return false;
+		storage.setItem(keyFor(flow), JSON.stringify(value));
 		return true;
 	} catch {
 		return false;
 	}
 }
 
-function clearIn(storage: InvitationStorage | undefined): void {
+function clearIn(storage: InvitationStorage | undefined, flow?: string): void {
 	try {
-		storage?.removeItem(STORAGE_KEY);
+		storage?.removeItem(keyFor(flow));
 	} catch {
 		// A browser that refuses storage has nothing to clear.
 	}
 }
 
-function readStored(storage: InvitationStorage | undefined, now: number): string | undefined {
+function readStored(
+	storage: InvitationStorage | undefined,
+	flow: string | undefined,
+	now: number,
+): string | undefined {
 	let text: string | null = null;
 	try {
-		text = storage?.getItem(STORAGE_KEY) ?? null;
+		text = storage?.getItem(keyFor(flow)) ?? null;
 	} catch {
 		return undefined;
 	}
@@ -72,7 +92,7 @@ function readStored(storage: InvitationStorage | undefined, now: number): string
 		if (stored.expiresAt <= now) throw new Error();
 		return stored.id;
 	} catch {
-		clearIn(storage);
+		clearIn(storage, flow);
 		return undefined;
 	}
 }
@@ -80,45 +100,62 @@ function readStored(storage: InvitationStorage | undefined, now: number): string
 export type OpenedInvitation =
 	| { kind: "malformed" }
 	| { kind: "missing" }
-	| { kind: "invitation"; invitationId: string; handoffFailed: boolean };
+	| { kind: "invitation"; invitationId: string; flow: string; handoffFailed: boolean };
 
 /**
  * The page's browser-side open step, apart from the server preview: choose the fragment before the
- * handoff, keep the fragment when storage allows it, and remove it from the address exactly once.
+ * handoff, keep it under its own flow when storage allows it, and remove it from the address exactly
+ * once. Without a flow the legacy single-entry key is read, so a handoff made before flow handles
+ * can finish.
  */
 export function openInvitationLink(
 	hash: string,
+	flow: string | undefined,
 	storage: InvitationStorage | undefined,
-	clearAddress: () => void,
+	clearAddress: (flow: string | undefined) => void,
 	now = Date.now(),
 ): OpenedInvitation {
-	const link = invitationForPage(hash, readStored(storage, now));
+	const link = invitationForPage(hash, readStored(storage, flow, now));
 	if (link.kind === "malformed") {
-		clearIn(storage);
-		clearAddress();
+		clearIn(storage, flow);
+		clearAddress(flow);
 		return link;
 	}
 	if (link.kind === "missing") return link;
 	let handoffFailed = false;
+	let invitationFlow = flow;
 	if (link.fromHash) {
-		handoffFailed = !rememberIn(storage, link.fromHash, now);
-		clearAddress();
+		invitationFlow = newInvitationFlow();
+		handoffFailed = !rememberIn(storage, link.fromHash, invitationFlow, now);
+		clearAddress(invitationFlow);
+	} else if (!flow) {
+		invitationFlow = newInvitationFlow();
+		handoffFailed = !rememberIn(storage, link.invitationId, invitationFlow, now);
+		clearIn(storage);
+		clearAddress(invitationFlow);
 	}
-	return { kind: "invitation", invitationId: link.invitationId, handoffFailed };
+	if (!invitationFlow) return { kind: "missing" };
+	return {
+		kind: "invitation",
+		invitationId: link.invitationId,
+		flow: invitationFlow,
+		handoffFailed,
+	};
 }
 
 /**
- * Keeps the browser's pending invitation while sign-in, a provider or email verification leaves
- * this page. localStorage, not sessionStorage, because an email link often opens a new tab.
+ * Keeps one browser handoff while sign-in, a provider or email verification leaves this page.
+ * localStorage, not sessionStorage, because an email link often opens a new tab. Without a flow the
+ * legacy single-entry key is read, so a handoff made before flow handles can finish.
  */
-export function rememberPendingInvitation(id: string, now = Date.now()): boolean {
-	return rememberIn(storage(), id, now);
+export function rememberPendingInvitation(id: string, flow?: string, now = Date.now()): boolean {
+	return rememberIn(storage(), id, flow, now);
 }
 
-export function readPendingInvitation(now = Date.now()): string | undefined {
-	return readStored(storage(), now);
+export function readPendingInvitation(flow?: string, now = Date.now()): string | undefined {
+	return readStored(storage(), flow, now);
 }
 
-export function clearPendingInvitation(): void {
-	clearIn(storage());
+export function clearPendingInvitation(flow?: string): void {
+	clearIn(storage(), flow);
 }
