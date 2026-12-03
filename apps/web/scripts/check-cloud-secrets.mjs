@@ -33,12 +33,19 @@ export function secretNames({ status, stdout, stderr }) {
 	if (status !== 0) {
 		// As Wrangler 4.160 says it for an environment: `Worker "name" (env: cloud) not found.`
 		if (/Worker "[^"]+"( \(env: [^)]+\))? not found/.test(stderr ?? "")) return [];
-		throw new Error(`Could not list the Worker's secrets:\n${stderr}`);
+		// The diagnostics are fixed words: a child's stderr can hold anything its environment
+		// mixed in, and the release log is not the place for it. The same for stdout below.
+		throw new Error("Could not list the Worker's secrets");
 	}
-	const listed = JSON.parse(stdout);
-	if (!Array.isArray(listed))
+	let listed;
+	try {
+		listed = JSON.parse(stdout);
+	} catch {
 		throw new Error("Wrangler listed the Worker's secrets in a new shape");
-	return listed.map(({ name }) => name).filter((name) => typeof name === "string");
+	}
+	if (!Array.isArray(listed) || listed.some((entry) => !entry || typeof entry.name !== "string"))
+		throw new Error("Wrangler listed the Worker's secrets in a new shape");
+	return listed.map(({ name }) => name);
 }
 
 /** What the release is told when it is stopped. */

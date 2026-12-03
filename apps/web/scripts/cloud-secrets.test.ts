@@ -34,7 +34,7 @@ describe("the secrets Cloud's production must have before a release", () => {
 	it("are all missing on a Worker that does not exist yet, which a first release would make", () => {
 		// Wrangler's own words, with an environment (measured with 4.160 on 2026-11-16) and without.
 		for (const stderr of [
-			'[31m✘ [41;31m[[41;97mERROR[41;31m][0m [1mWorker "gateweave-guard" (env: cloud) not found.[0m\n\n  If this is a new Worker, run `wrangler deploy` first to create it.',
+			'\u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mWorker "gateweave-guard" (env: cloud) not found.\u001b[0m\n\n  If this is a new Worker, run `wrangler deploy` first to create it.',
 			'✘ [ERROR] Worker "gateweave-guard" not found.',
 		]) {
 			const names = secretNames({ status: 1, stdout: "", stderr });
@@ -52,7 +52,38 @@ describe("the secrets Cloud's production must have before a release", () => {
 		for (const stderr of ["Authentication error [code: 10000]", "fetch failed", ""]) {
 			expect(() => secretNames({ status: 1, stdout: "", stderr })).toThrow("Could not list");
 		}
-		expect(() => secretNames({ status: 0, stdout: '{"result":[]}', stderr: "" })).toThrow();
+		// Malformed JSON, a well-formed answer in a new shape, and records without a string
+		// name all stop the release with the same fixed words.
+		for (const stdout of [
+			"not json at all",
+			'{"result":[]}',
+			JSON.stringify([{ name: "BETTER_AUTH_SECRET" }, { type: "secret_text" }]),
+			JSON.stringify([null]),
+		]) {
+			expect(() => secretNames({ status: 0, stdout, stderr: "" })).toThrow("new shape");
+		}
+	});
+
+	it("keep the child's own words out of the release's diagnostics", () => {
+		// A throwaway marker in either stream: the child runs with the CI environment around it,
+		// and neither stream's content belongs in the release log. Control characters below are
+		// escaped, as the standard diff shows no literal escape bytes.
+		const marker = "THROWAWAY-MARKER-7f3a";
+		const cases = [
+			{ status: 1, stdout: "", stderr: `Authentication error\u001b[0m for ${marker}` },
+			{ status: 1, stdout: marker, stderr: "not a not-found" },
+			{ status: 0, stdout: `{broken json ${marker}`, stderr: "" },
+		];
+		for (const child of cases) {
+			let message = "";
+			try {
+				secretNames(child);
+			} catch (error) {
+				message = error instanceof Error ? error.message : String(error);
+			}
+			expect(message).not.toBe("");
+			expect(message).not.toContain(marker);
+		}
 	});
 
 	it("say which are missing and how to set them, and never a value", () => {
