@@ -63,7 +63,10 @@ export interface RateLimits {
 export interface Protection {
 	/** `none` for a zone without custom rules. */
 	readonly custom: Part<{ rules: CustomRule[] }>;
-	/** `none` when no managed ruleset is deployed. */
+	/**
+	 * `none` when no managed ruleset is explicitly deployed; a Free plan default may still
+	 * protect the zone.
+	 */
 	readonly managed: Part<{ rulesets: ManagedRuleset[] }>;
 	readonly rateLimit: Part<RateLimits>;
 	/** `fightMode` is null when Cloudflare did not say, as on zones that use another bot product. */

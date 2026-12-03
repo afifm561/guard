@@ -131,15 +131,35 @@ export function checksOf(zone: ProtectionZoneView): Check[] {
 		check("managed", zone.managed, () => {
 			const rulesets = zone.managed.state === "ok" ? zone.managed.value.rulesets : [];
 			const on = rulesets.filter((set) => set.enabled);
-			if (on.length === 0) {
+			if (on.length > 0) {
+				const names = on.map((set) => set.name ?? "A managed ruleset");
+				return { status: "good", headline: `On: ${names.join(", ")}`, fix: false };
+			}
+			if (rulesets.length > 0) {
 				return {
 					status: "look",
-					headline: rulesets.length === 0 ? "Off" : "Deployed, but switched off",
+					headline: "Deployed, but switched off",
 					fix: true,
 				};
 			}
-			const names = on.map((set) => set.name ?? "A managed ruleset");
-			return { status: "good", headline: `On: ${names.join(", ")}`, fix: false };
+			// The entrypoint only proves an explicit deployment. Cloudflare documents the Free
+			// Managed Ruleset as deployed by default on Free plans, so qualify that inference.
+			if (zone.plan && /\bfree\b/i.test(zone.plan)) {
+				return {
+					status: "good",
+					headline: "Inferred on: Cloudflare Free Managed Ruleset",
+					fix: false,
+					why: "Cloudflare keeps these rules up to date to stop common attacks on your sites without you writing anything. Guard found no explicit deployment; Cloudflare documents this ruleset as deployed by default on Free plans.",
+				};
+			}
+			if (zone.plan) {
+				return { status: "look", headline: "No managed rules deployed", fix: true };
+			}
+			return {
+				status: "neutral",
+				headline: "No explicit deployment; plan unknown",
+				fix: false,
+			};
 		}),
 		check("custom", zone.custom, () =>
 			zone.custom.state === "ok"
