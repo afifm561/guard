@@ -217,7 +217,10 @@ describe("Guard MCP tools", () => {
 			"Before comparing weeks, read daysRead, previousDaysRead, every daily state, and whether changePercent is null.",
 		);
 		expect(text).toContain(
-			"Treat unread days and a null changePercent as missing evidence, never as zero traffic or as no change; say what is incomplete before judging movement.",
+			"Treat unread days as incomplete coverage. If changePercent is null, report that the percentage is unavailable.",
+		);
+		expect(text).toContain(
+			"Explain whether it is unavailable because of incomplete coverage or because all 14 days were read and zero requests were stopped or challenged in the previous week.",
 		);
 		expect(text).toContain("aggregates only");
 		expect(text).toContain("cannot provide IP addresses");
