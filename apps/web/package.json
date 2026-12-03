@@ -10,6 +10,7 @@
 		"build": "vite build",
 		"preview": "vite preview",
 		"deploy": "node scripts/deploy.mjs",
+		"deploy:guard:cloud": "node scripts/check-cloud-secrets.mjs",
 		"deploy:staging": "vite build --mode staging && wrangler deploy --cwd ../..",
 		"typegen": "wrangler types && tsr generate",
 		"typecheck": "wrangler types && tsr generate && tsc && tsc -p scripts && tsc -p test && tsc -p e2e",
