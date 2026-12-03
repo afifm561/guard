@@ -64,3 +64,22 @@ test("a workspace's start page meets WCAG A and AA", async ({ page }) => {
 	await waitForHydration(page);
 	await accessible(page, "workspace start");
 });
+
+test("an empty workspace's findings and settings pages meet WCAG A and AA", async ({ page }) => {
+	await signUp(page);
+	const id = Math.random().toString(36).slice(2, 9);
+	await page.goto("/");
+	await waitForHydration(page);
+	await page.getByLabel("Name").fill(`A11y surfaces ${id}`);
+	await page.getByLabel("URL").fill(`a11y-surfaces-${id}`);
+	await page.getByRole("button", { name: "Create workspace" }).click();
+	await expect(page).toHaveURL(new RegExp(`/a11y-surfaces-${id}(/|$)`));
+	for (const [surface, path] of [
+		["findings", "findings"],
+		["settings", "settings"],
+	] as const) {
+		await page.goto(`/a11y-surfaces-${id}/${path}`, { waitUntil: "load" });
+		await waitForHydration(page);
+		await accessible(page, `workspace ${surface}`);
+	}
+});
