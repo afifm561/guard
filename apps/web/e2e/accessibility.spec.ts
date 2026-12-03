@@ -18,7 +18,11 @@ async function accessible(page: Page, state: string): Promise<void> {
 
 function person(prefix: string) {
 	const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-	return { name: `${prefix} ${id}`, email: `${prefix}-${id}@example.com`, password: `password-${id}` };
+	return {
+		name: `${prefix} ${id}`,
+		email: `${prefix}-${id}@example.com`,
+		password: `password-${id}`,
+	};
 }
 
 async function signUp(page: Page): Promise<void> {
