@@ -60,6 +60,13 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Before anything changes: a first deploy or a stripped Worker would answer with nothing but
+      # a generated BETTER_AUTH_SECRET, refusing every connection for want of the sealing key. This
+      # lists the secrets of the Worker `gateweave-guard` by name and stops the release unless
+      # every one in apps/web/scripts/cloud-secrets.json is there. A Worker that does not exist yet
+      # has none.
+      - name: Check that the Worker has its secrets
+        run: pnpm --filter @gateweave/guard-web deploy:guard:cloud
       # Builds, applies D1 migrations, then deploys (apps/web/scripts/deploy.mjs), as self-hosters do,
       # but with the `cloud` environment of wrangler.jsonc, which both the build and Wrangler read
       # from CLOUDFLARE_ENV. `run` is needed: `pnpm deploy` is a built-in command.
