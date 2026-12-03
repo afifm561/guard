@@ -144,7 +144,11 @@ export function checksOf(zone: ProtectionZoneView): Check[] {
 			}
 			// The entrypoint only proves an explicit deployment. Cloudflare documents the Free
 			// Managed Ruleset as deployed by default on Free plans, so qualify that inference.
-			if (zone.plan && /\bfree\b/i.test(zone.plan)) {
+			const plan = zone.plan
+				?.trim()
+				.toLowerCase()
+				.replace(/ website$/, "");
+			if (plan === "free") {
 				return {
 					status: "good",
 					headline: "Inferred on: Cloudflare Free Managed Ruleset",
@@ -152,12 +156,12 @@ export function checksOf(zone: ProtectionZoneView): Check[] {
 					why: "Cloudflare keeps these rules up to date to stop common attacks on your sites without you writing anything. Guard found no explicit deployment; Cloudflare documents this ruleset as deployed by default on Free plans.",
 				};
 			}
-			if (zone.plan) {
-				return { status: "look", headline: "No managed rules deployed", fix: true };
+			if (plan === "pro" || plan === "business" || plan === "enterprise") {
+				return { status: "look", headline: "No zone-level managed rules deployed", fix: true };
 			}
 			return {
 				status: "neutral",
-				headline: "No explicit deployment; plan unknown",
+				headline: "No zone-level deployment. Plan unknown.",
 				fix: false,
 			};
 		}),
@@ -251,7 +255,7 @@ export interface OverviewLine {
 const ISSUE_TEXT: Readonly<
 	Record<IssueId, { tone: OverviewLine["tone"]; text: (on: string) => string }>
 > = {
-	managed_off: { tone: "look", text: (on) => `WAF managed rules off on ${on}` },
+	managed_off: { tone: "look", text: (on) => `Managed WAF needs review on ${on}` },
 	bot_off: { tone: "look", text: (on) => `Bot Fight Mode off on ${on}` },
 	under_attack_on: { tone: "look", text: (on) => `Under Attack mode on for ${on}` },
 	missing_waf: {

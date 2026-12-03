@@ -104,6 +104,7 @@ describe("readProtection", () => {
 	it("says none for a zone with nothing in a phase, and for a phase with no rules", async () => {
 		const { fetch } = cloudflare({
 			custom: () => ok({ id: "set", rules: [] }),
+			managed: () => ok({ id: "set", rules: [] }),
 			rateLimit: () => ok({ id: "set" }),
 			bot: () => ok({ fight_mode: true }),
 			level: () => ok({ value: "medium" }),
@@ -123,7 +124,7 @@ describe("readProtection", () => {
 			managed: () =>
 				ok({
 					rules: [
-						{ id: "m1", action: "execute", enabled: true, action_parameters: { id: "set-1" } },
+						{ id: "m1", action: "execute", action_parameters: { id: "set-1" } },
 						{ id: "m2", action: "execute", enabled: false, action_parameters: { id: "set-2" } },
 						// A skip rule does not deploy a ruleset.
 						{ id: "m3", action: "skip", enabled: true, action_parameters: { id: "set-3" } },
@@ -152,6 +153,26 @@ describe("readProtection", () => {
 		expect(
 			requests.filter((one) => new URL(one.url).pathname.endsWith(`${ZONE}/rulesets`)),
 		).toHaveLength(1);
+	});
+
+	it.each([
+		["a missing rules collection", { id: "set" }],
+		["a null rules collection", { rules: null }],
+		["an invalid rules collection", { rules: {} }],
+		["a missing rule ID", { rules: [{ action: "execute" }] }],
+		["a missing execute target", { rules: [{ id: "m1", action: "execute" }] }],
+		[
+			"an invalid enabled value",
+			{
+				rules: [
+					{ id: "m1", action: "execute", enabled: "off", action_parameters: { id: "set-1" } },
+				],
+			},
+		],
+	])("does not infer an empty managed entrypoint from %s", async (_name, result) => {
+		const { fetch } = cloudflare({ managed: () => ok(result) });
+		const { managed } = await readProtection(credentials, ZONE, { fetch });
+		expect(managed).toEqual({ state: "failed", failure: "invalid_response" });
 	});
 
 	it("keeps the managed rulesets when their names cannot be read", async () => {

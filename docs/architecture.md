@@ -225,13 +225,13 @@ functions with unit tests).
   200 with the permission and 403 without it. Cloudflare's docs (developers.cloudflare.com/waf/tools/security-level/,
   updated 2026-04-16) say the security level now only turns Under Attack mode on or off: the threat
   score is always 0, so `essentially_off`, `low`, `medium` and `high` no longer change who is challenged.
-- **A missing managed entrypoint is not proof that managed protection is off.** The entrypoint
-  holds explicit deployments only. Cloudflare's WAF setup guide says the Cloudflare Free Managed
-  Ruleset is deployed by default on Free plans, so the page uses the zone's provider-read plan to
-  qualify that inference: a Free zone with no explicit deployment reads "Inferred on", a
-  paid zone with none remains actionable, and a zone whose plan is unknown is neither counted as
-  protected nor as off. An explicit deployment always wins over the inference, including one whose
-  execute rule is switched off; an unreadable entrypoint stays unreadable.
+- **The managed entrypoint describes explicit zone-level deployments.** Cloudflare's WAF setup
+  guide says the Cloudflare Free Managed Ruleset is deployed by default on Free plans, so a zone
+  with a recognized Free plan and no explicit deployment reads "Inferred on". A recognized paid
+  zone with no zone-level deployment remains actionable. It may have an account-level deployment
+  that Guard does not read. Missing or unfamiliar plan names stay unknown. An explicit deployment
+  takes precedence, including one whose execute rule is switched off. A malformed managed rules
+  response stays unreadable.
 - **A rule's expression is never read or kept.** An expression can hold the customer's own secrets
   (a header value, an address in a skip rule). The field is left out of every schema in
   `packages/scan/src/protection.ts`, so zod strips it at the boundary, no column could hold it, and

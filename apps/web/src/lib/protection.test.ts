@@ -62,7 +62,7 @@ describe("a zone's checklist", () => {
 			["bot", "look", true],
 			["under_attack", "look", true],
 		]);
-		expect(checks[0]?.headline).toBe("No managed rules deployed");
+		expect(checks[0]?.headline).toBe("No zone-level managed rules deployed");
 		expect(checks[1]?.headline).toBe("2 rules, all off");
 		expect(checks[4]?.headline).toBe("On");
 		expect(checks[4]?.why).toContain("Turn it off once an attack is over.");
@@ -126,28 +126,35 @@ describe("a zone's checklist", () => {
 		expect(off[0]?.headline).toBe("Deployed, but switched off");
 	});
 
-	it("qualifies Free plan-default protection instead of calling it off", () => {
-		const free = checksOf(zone("free", { managed: { state: "none" } }))[0];
+	it.each(["Free Website", "Free"])("qualifies plan-default protection on %s", (plan) => {
+		const view = zone("free", { plan, managed: { state: "none" } });
+		const free = checksOf(view)[0];
 		expect(free).toMatchObject({ status: "good", fix: false });
 		expect(free?.headline).toBe("Inferred on: Cloudflare Free Managed Ruleset");
 		expect(free?.why).toContain("deployed by default on Free plans");
-		expect(issuesOf(zone("free", { managed: { state: "none" } }))).toEqual([]);
+		expect(issuesOf(view)).toEqual([]);
 	});
 
-	it("keeps paid zones without an explicit deployment actionable and unknown plans distinct", () => {
-		const paid = checksOf(zone("paid", { plan: "Pro Website", managed: { state: "none" } }))[0];
-		expect(paid).toMatchObject({
-			status: "look",
-			headline: "No managed rules deployed",
-			fix: true,
-		});
-		const unknown = checksOf(zone("unknown", { plan: null, managed: { state: "none" } }))[0];
-		expect(unknown).toMatchObject({
+	it.each(["Pro Website", "Business Website", "Enterprise Website"])(
+		"keeps %s zones without a zone-level deployment actionable",
+		(plan) => {
+			const paid = checksOf(zone("paid", { plan, managed: { state: "none" } }))[0];
+			expect(paid).toMatchObject({
+				status: "look",
+				headline: "No zone-level managed rules deployed",
+				fix: true,
+			});
+		},
+	);
+
+	it.each([null, "Unknown", "Free Trial", " "])("keeps plan %j unknown", (plan) => {
+		const unknown = zone("unknown", { plan, managed: { state: "none" } });
+		expect(checksOf(unknown)[0]).toMatchObject({
 			status: "neutral",
-			headline: "No explicit deployment; plan unknown",
+			headline: "No zone-level deployment. Plan unknown.",
 			fix: false,
 		});
-		expect(issuesOf(zone("unknown", { plan: null, managed: { state: "none" } }))).toEqual([]);
+		expect(issuesOf(unknown)).toEqual([]);
 	});
 
 	it("does not call Bot Fight Mode off when Cloudflare did not say", () => {
@@ -211,7 +218,7 @@ describe("the overview", () => {
 
 	it("counts each issue against the zones that were read", () => {
 		expect(overviewOf(zones).map((line) => [line.id, line.zones, line.text])).toEqual([
-			["managed_off", 3, "WAF managed rules off on 3 of 4 zones"],
+			["managed_off", 3, "Managed WAF needs review on 3 of 4 zones"],
 			["bot_off", 1, "Bot Fight Mode off on 1 of 4 zones"],
 			["under_attack_on", 1, "Under Attack mode on for 1 of 4 zones"],
 			[
@@ -225,7 +232,7 @@ describe("the overview", () => {
 	it("says 1 zone when that is all there is, and is empty when all is well", () => {
 		expect(
 			overviewOf([zone("only", { plan: "Pro Website", managed: { state: "none" } })])[0]?.text,
-		).toBe("WAF managed rules off on 1 zone");
+		).toBe("Managed WAF needs review on 1 zone");
 		expect(overviewOf([zone("fine")])).toEqual([]);
 		expect(overviewOf([])).toEqual([]);
 	});

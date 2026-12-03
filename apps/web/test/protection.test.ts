@@ -190,6 +190,9 @@ describe("reading protection", () => {
 			world.upstream.addZone(account, "closed.example", {
 				permissions: { waf: false, bots: true, settings: true },
 			}),
+			world.upstream.addZone(account, "malformed.example", {
+				managed: [{ id: "m2", action: "execute" }],
+			}),
 		]);
 
 		const page = await world.protectionPage();
@@ -208,7 +211,7 @@ describe("reading protection", () => {
 		});
 		expect(managedOf("paid.example")).toMatchObject({
 			status: "look",
-			headline: "No managed rules deployed",
+			headline: "No zone-level managed rules deployed",
 			fix: true,
 		});
 		expect(managedOf("disabled.example")).toMatchObject({
@@ -217,6 +220,10 @@ describe("reading protection", () => {
 			fix: true,
 		});
 		expect(managedOf("closed.example")).toMatchObject({
+			status: "unreadable",
+			fix: false,
+		});
+		expect(managedOf("malformed.example")).toMatchObject({
 			status: "unreadable",
 			fix: false,
 		});
@@ -442,7 +449,7 @@ describe("who may see the page", () => {
 
 		expect(mine.status).toBe(200);
 		expect(mine.text).toContain("Bot Fight Mode off on 1 of 3 zones");
-		expect(mine.text).toContain("WAF managed rules off on 1 of 3 zones");
+		expect(mine.text).toContain("Managed WAF needs review on 1 of 3 zones");
 		expect(mine.text).toContain("Inferred on: Cloudflare Free Managed Ruleset");
 		expect(mine.text).toContain("Under Attack mode on for 1 of 3 zones");
 		expect(mine.text).not.toContain("Security level");

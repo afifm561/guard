@@ -95,6 +95,21 @@ const entrypoint = z.object({
 	result: z.object({ rules: z.array(rule).nullish().catch(null) }),
 });
 
+// Only a valid managed entrypoint can establish that no ruleset is explicitly deployed.
+const managedRule = rule
+	.pick({ id: true })
+	.extend({
+		action: z.string().min(1),
+		enabled: z.boolean().default(true),
+		action_parameters: z.object({ id: z.string().min(1).nullish() }).nullish(),
+	})
+	.refine((one) => one.action !== "execute" || one.action_parameters?.id != null);
+
+const managedEntrypoint = z.object({
+	success: z.literal(true),
+	result: z.object({ rules: z.array(managedRule) }),
+});
+
 const rulesets = z.object({
 	success: z.literal(true),
 	result: z.array(z.object({ id: z.string(), name: z.string().nullish().catch(null) })),
@@ -182,13 +197,16 @@ export async function readProtection(
 			};
 		}, true),
 		part<{ rulesets: ManagedRuleset[] }>(async () => {
-			const rules = rulesOf(
-				await get(account, phase("http_request_firewall_managed"), entrypoint, options),
+			const body = await get(
+				account,
+				phase("http_request_firewall_managed"),
+				managedEntrypoint,
+				options,
 			);
 			// An `execute` rule runs a ruleset; one rule per ruleset is typical, and a ruleset run by
 			// several counts as on when any of them is.
 			const deployed = new Map<string, boolean>();
-			for (const one of rules) {
+			for (const one of body.result.rules) {
 				const id = one.action_parameters?.id;
 				if (one.action !== "execute" || !id) continue;
 				deployed.set(id, (deployed.get(id) ?? false) || one.enabled);
