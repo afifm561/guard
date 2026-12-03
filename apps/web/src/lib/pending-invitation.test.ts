@@ -131,6 +131,10 @@ describe("openInvitationLink", () => {
 		const values = new Map<string, string>();
 		return {
 			values,
+			get length() {
+				return values.size;
+			},
+			key: (index: number) => [...values.keys()][index] ?? null,
 			getItem: (key: string) => values.get(key) ?? null,
 			setItem: (key: string, value: string) => void values.set(key, value),
 			removeItem: (key: string) => void values.delete(key),
@@ -181,7 +185,43 @@ describe("openInvitationLink", () => {
 		expect(opened.invitationId).toBe("legacy");
 		expect(cleared).toEqual([opened.flow]);
 		expect(storage.values.has("gateweave.guard.pendingInvitation")).toBe(false);
-		expect(storage.values.has(`gateweave.guard.pendingInvitation.${opened.flow}`)).toBe(true);
+		const moved = storage.values.get(`gateweave.guard.pendingInvitation.${opened.flow}`);
+		expect(moved ? JSON.parse(moved) : undefined).toEqual({ id: "legacy", expiresAt: 2_000 });
+	});
+
+	it("keeps the legacy record and deadline when its move cannot be written", () => {
+		const storage = memoryStorage();
+		const original = JSON.stringify({ id: "legacy", expiresAt: 2_000 });
+		storage.setItem("gateweave.guard.pendingInvitation", original);
+		const write = storage.setItem;
+		storage.setItem = (key: string, value: string) => {
+			if (key.startsWith("gateweave.guard.pendingInvitation.")) throw new Error("full");
+			write(key, value);
+		};
+		const opened = invitation(openInvitationLink("", undefined, storage, () => {}, 1_000));
+		expect(opened).toMatchObject({ invitationId: "legacy", handoffFailed: true });
+		expect(storage.values.get("gateweave.guard.pendingInvitation")).toBe(original);
+		expect(
+			[...storage.values.keys()].some((key) =>
+				key.startsWith("gateweave.guard.pendingInvitation."),
+			),
+		).toBe(false);
+	});
+
+	it("prunes expired invitation keys without touching live sibling flows", () => {
+		const storage = memoryStorage();
+		const live = invitation(openInvitationLink("#live", undefined, storage, () => {}, 1_000));
+		const liveKey = `gateweave.guard.pendingInvitation.${live.flow}`;
+		const liveValue = storage.values.get(liveKey);
+		storage.setItem(
+			"gateweave.guard.pendingInvitation.abandoned",
+			JSON.stringify({ id: "expired", expiresAt: 999 }),
+		);
+		storage.setItem("unrelated", JSON.stringify({ id: "expired", expiresAt: 999 }));
+		invitation(openInvitationLink("#fresh", undefined, storage, () => {}, 1_000));
+		expect(storage.values.has("gateweave.guard.pendingInvitation.abandoned")).toBe(false);
+		expect(storage.values.get(liveKey)).toBe(liveValue);
+		expect(storage.values.has("unrelated")).toBe(true);
 	});
 
 	it("keeps a missing fragment neutral and does not rewrite the address", () => {

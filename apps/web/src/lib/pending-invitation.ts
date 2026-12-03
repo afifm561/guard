@@ -48,17 +48,57 @@ export function invitationForPage(hash: string, stored: string | undefined): Inv
 	return invitationId ? { kind: "invitation", invitationId, fromHash } : { kind: "missing" };
 }
 
-type InvitationStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type InvitationStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"> &
+	Partial<Pick<Storage, "key" | "length">>;
+
+function parseStored(text: string): StoredInvitation | undefined {
+	try {
+		const stored = JSON.parse(text) as StoredInvitation;
+		if (typeof stored.id !== "string" || typeof stored.expiresAt !== "number") return undefined;
+		return stored;
+	} catch {
+		return undefined;
+	}
+}
+
+function invitationKeysIn(storage: InvitationStorage): string[] {
+	try {
+		if (typeof storage.key !== "function" || typeof storage.length !== "number") return [];
+		return Array.from({ length: storage.length }, (_, index) => storage.key?.(index)).filter(
+			(key): key is string =>
+				typeof key === "string" && (key === LEGACY_STORAGE_KEY || key.startsWith(STORAGE_PREFIX)),
+		);
+	} catch {
+		return [];
+	}
+}
+
+/** Abandoned flow entries are pruned by their own deadline; live sibling flows stay untouched. */
+function pruneExpiredIn(storage: InvitationStorage | undefined, now: number): void {
+	if (!storage) return;
+	for (const key of invitationKeysIn(storage)) {
+		try {
+			const text = storage.getItem(key);
+			if (!text) continue;
+			const stored = parseStored(text);
+			if (stored && stored.expiresAt <= now) storage.removeItem(key);
+		} catch {
+			// A browser that refuses storage has nothing to prune.
+		}
+	}
+}
 
 function rememberIn(
 	storage: InvitationStorage | undefined,
 	id: string,
 	flow: string | undefined,
 	now: number,
+	expiresAt = now + LIFETIME_MS,
 ): boolean {
-	const value: StoredInvitation = { id, expiresAt: now + LIFETIME_MS };
+	const value: StoredInvitation = { id, expiresAt };
 	try {
 		if (!storage) return false;
+		pruneExpiredIn(storage, now);
 		storage.setItem(keyFor(flow), JSON.stringify(value));
 		return true;
 	} catch {
@@ -74,11 +114,12 @@ function clearIn(storage: InvitationStorage | undefined, flow?: string): void {
 	}
 }
 
-function readStored(
+function readStoredRecord(
 	storage: InvitationStorage | undefined,
 	flow: string | undefined,
 	now: number,
-): string | undefined {
+): StoredInvitation | undefined {
+	pruneExpiredIn(storage, now);
 	let text: string | null = null;
 	try {
 		text = storage?.getItem(keyFor(flow)) ?? null;
@@ -86,15 +127,20 @@ function readStored(
 		return undefined;
 	}
 	if (!text) return undefined;
-	try {
-		const stored = JSON.parse(text) as StoredInvitation;
-		if (typeof stored.id !== "string" || typeof stored.expiresAt !== "number") throw new Error();
-		if (stored.expiresAt <= now) throw new Error();
-		return stored.id;
-	} catch {
+	const stored = parseStored(text);
+	if (!stored || stored.expiresAt <= now) {
 		clearIn(storage, flow);
 		return undefined;
 	}
+	return stored;
+}
+
+function readStored(
+	storage: InvitationStorage | undefined,
+	flow: string | undefined,
+	now: number,
+): string | undefined {
+	return readStoredRecord(storage, flow, now)?.id;
 }
 
 export type OpenedInvitation =
@@ -115,7 +161,8 @@ export function openInvitationLink(
 	clearAddress: (flow: string | undefined) => void,
 	now = Date.now(),
 ): OpenedInvitation {
-	const link = invitationForPage(hash, readStored(storage, flow, now));
+	const stored = readStoredRecord(storage, flow, now);
+	const link = invitationForPage(hash, stored?.id);
 	if (link.kind === "malformed") {
 		clearIn(storage, flow);
 		clearAddress(flow);
@@ -130,8 +177,9 @@ export function openInvitationLink(
 		clearAddress(invitationFlow);
 	} else if (!flow) {
 		invitationFlow = newInvitationFlow();
-		handoffFailed = !rememberIn(storage, link.invitationId, invitationFlow, now);
-		clearIn(storage);
+		handoffFailed = !rememberIn(storage, link.invitationId, invitationFlow, now, stored?.expiresAt);
+		// Until its replacement exists the legacy record is the only way back after a detour.
+		if (!handoffFailed) clearIn(storage);
 		clearAddress(invitationFlow);
 	}
 	if (!invitationFlow) return { kind: "missing" };
