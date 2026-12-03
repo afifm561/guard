@@ -1,5 +1,6 @@
 import { utcDay } from "@gateweave/guard-scan";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { checksOf } from "../src/lib/protection";
 import { createWorkspace } from "./accounts";
 import { cloudflareToken, origin, startWorld, type World } from "./connections-world";
 import type { FakeRule, FakeZone } from "./upstreams";
@@ -168,6 +169,64 @@ describe("reading protection", () => {
 		);
 		expect(view?.custom).toEqual({ state: "none" });
 		expect(view?.rules).toEqual([]);
+	});
+
+	it("distinguishes the Free plan default from paid, disabled and unreadable managed protection", async () => {
+		const { zones } = await connect(world, 56, (account) => [
+			world.upstream.addZone(account, "free.example"),
+			world.upstream.addZone(account, "paid.example", { plan: "Pro Website" }),
+			world.upstream.addZone(account, "disabled.example", {
+				plan: "Pro Website",
+				managed: [
+					{
+						id: "m1",
+						action: "execute",
+						enabled: false,
+						action_parameters: { id: "set-1" },
+					},
+				],
+				rulesets: [{ id: "set-1", name: "Cloudflare Managed Ruleset" }],
+			}),
+			world.upstream.addZone(account, "closed.example", {
+				permissions: { waf: false, bots: true, settings: true },
+			}),
+			world.upstream.addZone(account, "malformed.example", {
+				managed: [{ id: "m2", action: "execute" }],
+			}),
+		]);
+
+		const page = await world.protectionPage();
+		const managedOf = (name: string) => {
+			const view = page.body.zones.find(
+				(one) => one.zoneId === zones.find((z) => z.name === name)?.id,
+			);
+			if (!view) throw new Error(`${name} is missing`);
+			return checksOf(view)[0];
+		};
+
+		expect(managedOf("free.example")).toMatchObject({
+			status: "good",
+			headline: "Inferred on: Cloudflare Free Managed Ruleset",
+			fix: false,
+		});
+		expect(managedOf("paid.example")).toMatchObject({
+			status: "look",
+			headline: "No zone-level managed rules deployed",
+			fix: true,
+		});
+		expect(managedOf("disabled.example")).toMatchObject({
+			status: "look",
+			headline: "Deployed, but switched off",
+			fix: true,
+		});
+		expect(managedOf("closed.example")).toMatchObject({
+			status: "unreadable",
+			fix: false,
+		});
+		expect(managedOf("malformed.example")).toMatchObject({
+			status: "unreadable",
+			fix: false,
+		});
 	});
 
 	it("keeps the parts apart: a refusal or a failure of one never spoils the others", async () => {
@@ -374,6 +433,7 @@ describe("who may see the page", () => {
 		await connect(world, 80, (account) => [
 			world.upstream.addZone(account, "bare.example", { botFightMode: false }),
 			world.upstream.addZone(account, "guarded.example", {
+				plan: "Pro Website",
 				botFightMode: true,
 				securityLevel: "under_attack",
 				custom: [rule("a")],
@@ -389,7 +449,8 @@ describe("who may see the page", () => {
 
 		expect(mine.status).toBe(200);
 		expect(mine.text).toContain("Bot Fight Mode off on 1 of 3 zones");
-		expect(mine.text).toContain("WAF managed rules off on 2 of 3 zones");
+		expect(mine.text).toContain("Managed WAF needs review on 1 of 3 zones");
+		expect(mine.text).toContain("Inferred on: Cloudflare Free Managed Ruleset");
 		expect(mine.text).toContain("Under Attack mode on for 1 of 3 zones");
 		expect(mine.text).not.toContain("Security level");
 		expect(mine.text).toContain("Turn it on only while a site is under a DDoS attack.");
