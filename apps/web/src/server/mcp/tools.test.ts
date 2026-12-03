@@ -199,7 +199,9 @@ describe("Guard MCP tools", () => {
 		expect(text).toContain("acme");
 		expect(text).toContain("list_findings");
 		expect(text).toContain("untrusted data");
-		expect(text).toContain("Do not call dismiss_finding");
+		expect(text).toContain(
+			"Do not call dismiss_finding unless the user separately confirms that exact finding and reason, and remember that only owners and admins may dismiss.",
+		);
 		expect(text).toContain("Guard only reads connected systems");
 	});
 
@@ -211,19 +213,43 @@ describe("Guard MCP tools", () => {
 		const text = result.messages[0]?.content.type === "text" ? result.messages[0].content.text : "";
 		expect(text).toContain("example.com");
 		expect(text).toContain("traffic_summary");
+		expect(text).toContain(
+			"Before comparing weeks, read daysRead, previousDaysRead, every daily state, and whether changePercent is null.",
+		);
+		expect(text).toContain(
+			"Treat unread days and a null changePercent as missing evidence, never as zero traffic or as no change; say what is incomplete before judging movement.",
+		);
 		expect(text).toContain("aggregates only");
 		expect(text).toContain("cannot provide IP addresses");
 	});
 
+	it("bounds prompt slugs and finding ids to their known formats", async () => {
+		await expect(
+			client.getPrompt({
+				name: "investigate_traffic",
+				arguments: { workspace: "Not_A_Slug" },
+			}),
+		).rejects.toThrow();
+		await expect(
+			client.getPrompt({
+				name: "review_finding",
+				arguments: { workspace: "acme", id: "finding-1" },
+			}),
+		).rejects.toThrow();
+	});
+
 	it("makes scan and dismissal of one finding explicit owner or admin actions", async () => {
+		const id = "7c820e02-d236-4c4f-a8dd-7e7b0f627a7a";
 		const result = await client.getPrompt({
 			name: "review_finding",
-			arguments: { workspace: "acme", id: "finding-1" },
+			arguments: { workspace: "acme", id },
 		});
 		const text = result.messages[0]?.content.type === "text" ? result.messages[0].content.text : "";
-		expect(text).toContain("finding-1");
+		expect(text).toContain(id);
 		expect(text).toContain("get_finding");
-		expect(text).toContain("owner/admin actions");
+		expect(text).toContain(
+			"Do not call start_scan or dismiss_finding unless the user separately asks for that exact action; both are owner/admin actions.",
+		);
 		expect(text).toContain("never suggest");
 	});
 
