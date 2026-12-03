@@ -146,7 +146,7 @@ function readStored(
 export type OpenedInvitation =
 	| { kind: "malformed" }
 	| { kind: "missing" }
-	| { kind: "invitation"; invitationId: string; flow: string; handoffFailed: boolean };
+	| { kind: "invitation"; invitationId: string; flow: string | undefined; handoffFailed: boolean };
 
 /**
  * The page's browser-side open step, apart from the server preview: choose the fragment before the
@@ -172,17 +172,18 @@ export function openInvitationLink(
 	let handoffFailed = false;
 	let invitationFlow = flow;
 	if (link.fromHash) {
-		invitationFlow = newInvitationFlow();
-		handoffFailed = !rememberIn(storage, link.fromHash, invitationFlow, now);
+		const nextFlow = newInvitationFlow();
+		handoffFailed = !rememberIn(storage, link.fromHash, nextFlow, now);
+		invitationFlow = handoffFailed ? undefined : nextFlow;
 		clearAddress(invitationFlow);
 	} else if (!flow) {
-		invitationFlow = newInvitationFlow();
-		handoffFailed = !rememberIn(storage, link.invitationId, invitationFlow, now, stored?.expiresAt);
-		// Until its replacement exists the legacy record is the only way back after a detour.
+		const nextFlow = newInvitationFlow();
+		handoffFailed = !rememberIn(storage, link.invitationId, nextFlow, now, stored?.expiresAt);
+		// Until its replacement exists, the legacy record is the only way back after a detour.
+		invitationFlow = handoffFailed ? undefined : nextFlow;
 		if (!handoffFailed) clearIn(storage);
 		clearAddress(invitationFlow);
 	}
-	if (!invitationFlow) return { kind: "missing" };
 	return {
 		kind: "invitation",
 		invitationId: link.invitationId,

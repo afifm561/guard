@@ -25,11 +25,16 @@ type State =
 	| { status: "loading" }
 	| { status: "missing" }
 	| { status: "malformed" }
-	| { status: "network-error"; invitationId: string; flow: string; handoffFailed: boolean }
+	| {
+			status: "network-error";
+			invitationId: string;
+			flow: string | undefined;
+			handoffFailed: boolean;
+	  }
 	| {
 			status: "ready";
 			invitationId: string;
-			flow: string;
+			flow: string | undefined;
 			preview: InvitationPreviewResult;
 			handoffFailed: boolean;
 	  };
@@ -43,6 +48,10 @@ function invitePathWithFlow(flow: string | undefined): string {
 	const url = new URL(window.location.pathname + window.location.search, window.location.origin);
 	if (flow) url.searchParams.set("flow", flow);
 	return url.pathname + url.search;
+}
+
+function returnToInvite(flow: string | undefined): string {
+	return flow ? `/invite?flow=${encodeURIComponent(flow)}` : "/invite";
 }
 
 function removeFragmentFromAddress(flow: string | undefined): void {
@@ -61,7 +70,7 @@ function FragmentInvitePage() {
 	const [retryCount, setRetryCount] = useState(0);
 	const retryInvitation = useRef<{
 		invitationId: string;
-		flow: string;
+		flow: string | undefined;
 		handoffFailed: boolean;
 	} | null>(null);
 
@@ -75,7 +84,7 @@ function FragmentInvitePage() {
 			const retry = retryInvitation.current;
 			retryInvitation.current = null;
 			let invitationId: string;
-			let flow: string;
+			let flow: string | undefined;
 			let handoffFailed = false;
 			if (retry) {
 				// A retry must use the invitation already in memory: the fragment is deliberately gone
@@ -189,7 +198,7 @@ function FragmentInvitePage() {
 			preview={state.preview}
 			legal={legal}
 			linkError={error}
-			returnTo={`/invite?flow=${encodeURIComponent(state.flow)}`}
+			returnTo={returnToInvite(state.flow)}
 			handoffFailed={state.handoffFailed}
 			onFinished={() => clearPendingInvitation(state.flow)}
 		/>

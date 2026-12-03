@@ -198,14 +198,24 @@ describe("openInvitationLink", () => {
 			if (key.startsWith("gateweave.guard.pendingInvitation.")) throw new Error("full");
 			write(key, value);
 		};
-		const opened = invitation(openInvitationLink("", undefined, storage, () => {}, 1_000));
-		expect(opened).toMatchObject({ invitationId: "legacy", handoffFailed: true });
+		const cleared: (string | undefined)[] = [];
+		const opened = invitation(
+			openInvitationLink("", undefined, storage, (flow) => cleared.push(flow), 1_000),
+		);
+		expect(opened).toMatchObject({ invitationId: "legacy", flow: undefined, handoffFailed: true });
+		expect(cleared).toEqual([undefined]);
 		expect(storage.values.get("gateweave.guard.pendingInvitation")).toBe(original);
 		expect(
 			[...storage.values.keys()].some((key) =>
 				key.startsWith("gateweave.guard.pendingInvitation."),
 			),
 		).toBe(false);
+		const reloaded = invitation(openInvitationLink("", undefined, storage, () => {}, 1_001));
+		expect(reloaded).toMatchObject({
+			invitationId: "legacy",
+			flow: undefined,
+			handoffFailed: true,
+		});
 	});
 
 	it("prunes expired invitation keys without touching live sibling flows", () => {
