@@ -59,6 +59,7 @@ export default class Outbox extends WorkerEntrypoint {
 	async send(message) {
 		const messageId = "<" + crypto.randomUUID() + "@outbox.test>";
 		sent.push({ ...message, messageId });
+		if (this.env.AMBIGUOUS_EMAIL === message.to && message.subject.includes("credential")) throw new Error("Synthetic reply lost after acceptance");
 		return { messageId };
 	}
 	async fetch() {
@@ -104,12 +105,14 @@ export async function startGuard(
 		beforeClaim,
 		sourceBatch,
 		scheduledClock = false,
+		ambiguousEmail,
 	}: {
 		isolates?: number;
 		beforeClaim?: () => Promise<void>;
 		sourceBatch?: (phase: "before" | "after") => Promise<void>;
 		/** Set Date.now() to the supplied time while running a scheduled invocation. */
 		scheduledClock?: boolean;
+		ambiguousEmail?: string;
 		hosts?: Record<string, (request: Request) => Response | Promise<Response>>;
 		/** What a branch's Preview lacks. */
 		withoutDatabase?: boolean;
@@ -258,6 +261,7 @@ export async function startGuard(
 					name: "outbox",
 					modules: true,
 					script: OUTBOX,
+					...(ambiguousEmail && { bindings: { AMBIGUOUS_EMAIL: ambiguousEmail } }),
 					routes: ["outbox.test/*"],
 					compatibilityDate: config.compatibility_date,
 				},

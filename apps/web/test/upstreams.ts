@@ -6,6 +6,7 @@
  * is revoked.
  */
 
+import { createHash } from "node:crypto";
 import { startFakeTrack } from "./fake-track";
 
 export const ACCOUNT_ID = "023e105f4ecef8ad9ca31a8372d0c353";
@@ -105,6 +106,7 @@ interface FakeRepository {
 	contents: boolean;
 	/** path to text */
 	lockfiles: Record<string, string>;
+	credentialImpact?: string;
 	status?: number;
 }
 
@@ -392,6 +394,55 @@ export function startUpstreams() {
 	}
 
 	function github(request: Request, path: string): Response {
+		const numeric = /^\/repositories\/([0-9]+)(\/.*)?$/.exec(path);
+		if (numeric) {
+			const found = Array.from(repositories).find(([, repo]) => repo.id === Number(numeric[1]));
+			if (!found) return new Response(null, { status: 404 });
+			const [key, repo] = found;
+			if (request.headers.get("authorization") !== `Bearer ${repo.token}`)
+				return new Response(null, { status: 401 });
+			if (repo.status) return new Response(null, { status: repo.status });
+			const rest = numeric[2] ?? "";
+			const [owner, name] = key.split("/");
+			if (!rest)
+				return Response.json({
+					id: repo.id,
+					owner: { login: owner },
+					name,
+					default_branch: repo.branch,
+					private: true,
+					archived: false,
+					visibility: "private",
+				});
+			if (!repo.contents) return new Response(null, { status: 403 });
+			const raw = repo.credentialImpact;
+			const hash = (value: string) => createHash("sha1").update(value).digest("hex");
+			const commit = hash(`commit:${raw ?? ""}`);
+			const sha = hash(raw ?? "");
+			if (rest === `/git/ref/heads/${repo.branch}`)
+				return Response.json({
+					ref: `refs/heads/${repo.branch}`,
+					object: { sha: commit, type: "commit" },
+				});
+			if (rest === `/git/trees/${commit}`)
+				return Response.json({
+					truncated: false,
+					tree:
+						raw === undefined
+							? []
+							: [
+									{
+										path: "security/credential-impact.json",
+										mode: "100644",
+										type: "blob",
+										sha,
+										size: Buffer.byteLength(raw),
+									},
+								],
+				});
+			if (raw !== undefined && rest === `/git/blobs/${sha}`) return new Response(raw);
+			return new Response(null, { status: 404 });
+		}
 		const match = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path);
 		const repository = match
 			? repositories.get(`${match[1]}/${match[2]}`.toLowerCase())

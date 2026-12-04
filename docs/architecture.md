@@ -330,6 +330,26 @@ token or its hint, an address, a lockfile's path or anything read from a request
 `BETTER_AUTH_URL`: the hourly run has no request to take the address from, so without it the email
 has no button and no unsubscribe link, and says where to change the setting instead.
 
+### Credential incident reports
+
+A deployment can designate one private GitHub repository for one workspace through the
+`CREDENTIAL_IMPACT_SOURCE` Worker variable. Set it to JSON with `workspaceId`, the numeric
+`repositoryId`, the `repository` owner/name, and a `componentLabels` object mapping report IDs
+to the names people should see. An owner or admin then enables credential impact reports on that
+GitHub connection. Use a fine-grained token scoped to the designated repository with Contents read.
+
+The hourly run reads `security/credential-impact.json` from an immutable `main` commit after
+checking the repository identity and privacy. The connection opt-in and saved token are checked
+again before accepting a revision. Findings stay visible during a source error and use their
+existing Track incident. The report treats an explicitly resolved revision as an update.
+
+Credential impact shares the workspace's normal alert preferences and hourly slot, and sends to
+verified addresses. Guard claims recipient and revision pairs before sending and checks each
+recipient and the current binding again at handoff. Disabling closes the feed's queued notices. If several versions are waiting for one incident,
+the email uses the latest material pending version. The recorded outcome refers to the request to
+Email Service. An ambiguous outcome is retained for review and receives the same one-attempt
+handling as a confirmed outcome.
+
 ### Actions: a finding in Gateweave Track, and a fix from Agents
 
 Guard can report findings automatically to a Track source. An owner or admin saves one source key

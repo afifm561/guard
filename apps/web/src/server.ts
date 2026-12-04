@@ -1,6 +1,11 @@
 import { env } from "cloudflare:workers";
 import handler from "@tanstack/react-start/server-entry";
 import { db, handleAuthRequest } from "./server/auth";
+import { scanCredentialImpactDue } from "./server/connections/credential-impact-feed";
+import {
+	type CredentialImpactSettings,
+	credentialImpactBinding,
+} from "./server/connections/credential-impact-settings";
 import { scanDue } from "./server/connections/scan";
 import { pruneExpired } from "./server/db/prune";
 import { mailer } from "./server/email";
@@ -48,6 +53,7 @@ async function notify(scheduledTime: number) {
 	const deps = {
 		db,
 		mailer,
+		credentialImpact: credentialImpactBinding(env as typeof env & CredentialImpactSettings),
 		origin: env.BETTER_AUTH_URL ? new URL(env.BETTER_AUTH_URL).origin : undefined,
 	};
 	try {
@@ -85,6 +91,12 @@ export default {
 				if (scans.scanned > 0) console.log(`scans: ${JSON.stringify(scans)}`);
 			} catch {
 				console.error("scans: failed");
+			}
+			try {
+				const impacts = await scanCredentialImpactDue({ db, settings: env });
+				if (impacts.scanned > 0) console.log(`credential impacts: ${JSON.stringify(impacts)}`);
+			} catch {
+				console.error("credential impact scan failed");
 			}
 			try {
 				const reports = await reportDue(db, env);

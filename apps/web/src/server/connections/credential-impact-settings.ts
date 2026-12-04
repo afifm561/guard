@@ -68,12 +68,19 @@ export async function changeCredentialImpactFeed(
 	now = Date.now(),
 ): Promise<boolean> {
 	if (!enabled) {
-		await db.$client
-			.prepare(
-				"DELETE FROM credential_impact_feed WHERE organization_id = ?1 AND connection_id = ?2",
-			)
-			.bind(workspaceId, connectionId)
-			.run();
+		await db.$client.batch([
+			db.$client
+				.prepare(
+					"DELETE FROM credential_impact_feed WHERE organization_id = ?1 AND connection_id = ?2",
+				)
+				.bind(workspaceId, connectionId),
+			db.$client
+				.prepare(
+					`UPDATE credential_impact_revision SET notice_state = 'settled'
+				 WHERE organization_id = ?1 AND connection_id = ?2 AND notice_state = 'pending'`,
+				)
+				.bind(workspaceId, connectionId),
+		]);
 		return true;
 	}
 	const binding = credentialImpactBinding(settings);

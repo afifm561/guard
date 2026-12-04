@@ -222,11 +222,27 @@ describe("readCredentialImpactSource", () => {
 			`https://api.github.com${SOURCE}/git/trees/${COMMIT}?recursive=1`,
 			`https://api.github.com${SOURCE}/git/blobs/${SHA}`,
 		]);
-		expect(requests.every(({ redirect }) => redirect === "error")).toBe(true);
+		expect(requests.every(({ redirect }) => redirect === "manual")).toBe(true);
 		expect(
 			requests.every(({ headers }) => headers.get("authorization") === `Bearer ${TOKEN}`),
 		).toBe(true);
 		expect(requests[3]?.headers.get("accept")).toBe("application/vnd.github.raw+json");
+	});
+
+	it("refuses a redirect without contacting its destination", async () => {
+		const { fetch, requests } = sourceFetch({
+			blob: () =>
+				new Response(null, { status: 302, headers: { Location: "https://elsewhere.test/" } }),
+		});
+		await expect(
+			readCredentialImpactSource(REPO, SOURCE_ID, TOKEN, { fetch }),
+		).rejects.toMatchObject({ status: 302 });
+		expect(requests).toHaveLength(4);
+		expect(
+			requests.every(
+				({ url, redirect }) => url.startsWith("https://api.github.com/") && redirect === "manual",
+			),
+		).toBe(true);
 	});
 
 	it("rejects invalid configured ids without a request and unrelated metadata before content", async () => {

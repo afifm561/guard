@@ -74,6 +74,8 @@ const TEXT = {
 		invalid_response: "Traffic: Cloudflare answered in a way Guard does not understand.",
 	} satisfies Record<string, string>,
 	scanNow: "Scan now",
+	enableImpact: "Enable credential impact reports",
+	disableImpact: "Disable credential impact reports",
 	scanning: "Scanning…",
 	replaceToken: "Replace token",
 	remove: "Remove",
@@ -259,9 +261,7 @@ function ConnectionRow({
 								onClick={toggleCredentialImpact}
 								disabled={changingImpact}
 							>
-								{connection.credentialImpact === "on"
-									? "Disable credential impact reports"
-									: "Enable credential impact reports"}
+								{connection.credentialImpact === "on" ? TEXT.disableImpact : TEXT.enableImpact}
 							</LiveButton>
 						)}
 						<Button variant="outline" size="sm" onClick={() => setReplacing(!replacing)}>

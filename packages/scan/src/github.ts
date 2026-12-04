@@ -68,7 +68,8 @@ function get(
 		url,
 		{
 			headers: headers(token, raw ? "application/vnd.github.raw+json" : undefined),
-			...(rejectRedirects && { redirect: "error" }),
+			// Manual keeps credentials off redirect targets on the supported Workers date.
+			...(rejectRedirects && { redirect: "manual" }),
 		},
 		options,
 		rateLimit,
