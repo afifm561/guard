@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UpstreamError } from "../src/errors";
 import {
 	branchHead,
 	getRepository,
@@ -6,6 +7,7 @@ import {
 	MAX_LOCKFILE_BYTES,
 	parseRepositoryName,
 	readBlob,
+	readCredentialImpactSource,
 } from "../src/github";
 import { fakeFetch, json } from "./fake-fetch";
 
@@ -152,5 +154,245 @@ describe("readBlob", () => {
 		const { fetch, requests } = fakeFetch(() => new Response("lockfileVersion: '9.0'\n"));
 		expect(await readBlob(REPO, "b".repeat(40), TOKEN, { fetch })).toBe("lockfileVersion: '9.0'\n");
 		expect(requests[0]?.headers.get("accept")).toBe("application/vnd.github.raw+json");
+	});
+});
+
+const SOURCE_ID = 42;
+const SOURCE = `/repositories/${SOURCE_ID}`;
+const SHA = "f".repeat(40);
+const MAX_SOURCE_BYTES = 64 * 1024;
+const EMPTY_PROJECTION = { version: 1, incidents: [] };
+const EMPTY_JSON = JSON.stringify(EMPTY_PROJECTION);
+const SOURCE_REPOSITORY = {
+	id: SOURCE_ID,
+	name: "Shop",
+	owner: { login: "ACME" },
+	default_branch: "main",
+	private: true,
+	archived: false,
+	visibility: "private",
+};
+const SOURCE_REF = { ref: "refs/heads/main", object: { sha: COMMIT, type: "commit" } };
+const SOURCE_FILE = {
+	path: "security/credential-impact.json",
+	type: "blob",
+	mode: "100644",
+	sha: SHA,
+	size: EMPTY_JSON.length,
+};
+
+function sourceFetch({
+	repository = SOURCE_REPOSITORY,
+	ref = SOURCE_REF,
+	tree = { truncated: false, tree: [SOURCE_FILE] },
+	blob = () => new Response(EMPTY_JSON),
+}: {
+	repository?: unknown;
+	ref?: unknown;
+	tree?: unknown;
+	blob?: () => Response;
+} = {}) {
+	return fakeFetch((request) => {
+		const url = new URL(request.url);
+		switch (`${url.pathname}${url.search}`) {
+			case SOURCE:
+				return json(repository);
+			case `${SOURCE}/git/ref/heads/main`:
+				return json(ref);
+			case `${SOURCE}/git/trees/${COMMIT}?recursive=1`:
+				return json(tree);
+			case `${SOURCE}/git/blobs/${SHA}`:
+				return blob();
+			default:
+				throw new Error("Unplanned request");
+		}
+	});
+}
+
+describe("readCredentialImpactSource", () => {
+	it("reads only the designated file by immutable id, commit and blob, disallowing redirects", async () => {
+		const { fetch, requests } = sourceFetch();
+		await expect(readCredentialImpactSource(REPO, SOURCE_ID, TOKEN, { fetch })).resolves.toEqual({
+			commit: COMMIT,
+			projection: EMPTY_PROJECTION,
+		});
+		expect(requests.map(({ url }) => url)).toEqual([
+			`https://api.github.com${SOURCE}`,
+			`https://api.github.com${SOURCE}/git/ref/heads/main`,
+			`https://api.github.com${SOURCE}/git/trees/${COMMIT}?recursive=1`,
+			`https://api.github.com${SOURCE}/git/blobs/${SHA}`,
+		]);
+		expect(requests.every(({ redirect }) => redirect === "error")).toBe(true);
+		expect(
+			requests.every(({ headers }) => headers.get("authorization") === `Bearer ${TOKEN}`),
+		).toBe(true);
+		expect(requests[3]?.headers.get("accept")).toBe("application/vnd.github.raw+json");
+	});
+
+	it("rejects invalid configured ids without a request and unrelated metadata before content", async () => {
+		for (const id of [0, -1, 0.1, Number.MAX_SAFE_INTEGER + 1]) {
+			const { fetch, requests } = sourceFetch();
+			await expect(readCredentialImpactSource(REPO, id, TOKEN, { fetch })).rejects.toMatchObject({
+				failure: "forbidden",
+			});
+			expect(requests).toHaveLength(0);
+		}
+		for (const overrides of [
+			{ id: SOURCE_ID + 1 },
+			{ owner: { login: "other-owner" } },
+			{ name: "other-name" },
+			{ name: "ShoK" },
+			{ private: false },
+			{ visibility: "internal" },
+			{ archived: true },
+			{ archived: undefined },
+			{ default_branch: "develop" },
+		]) {
+			const { fetch, requests } = sourceFetch({
+				repository: { ...SOURCE_REPOSITORY, ...overrides },
+			});
+			await expect(
+				readCredentialImpactSource(REPO, SOURCE_ID, TOKEN, { fetch }),
+			).rejects.toBeInstanceOf(UpstreamError);
+			expect(requests.map((request) => new URL(request.url).pathname)).toEqual([SOURCE]);
+		}
+	});
+
+	it("requires an unambiguous regular file and a complete immutable tree before fetching a blob", async () => {
+		const wrongRef = sourceFetch({ ref: { ...SOURCE_REF, object: { sha: COMMIT, type: "tag" } } });
+		await expect(
+			readCredentialImpactSource(REPO, SOURCE_ID, TOKEN, wrongRef),
+		).rejects.toBeInstanceOf(UpstreamError);
+		expect(wrongRef.requests).toHaveLength(2);
+		for (const tree of [
+			{ truncated: true, tree: [SOURCE_FILE] },
+			{ truncated: false, tree: [SOURCE_FILE, SOURCE_FILE] },
+			{ truncated: false, tree: [{ ...SOURCE_FILE, mode: "120000" }] },
+			{ truncated: false, tree: [{ ...SOURCE_FILE, mode: "160000", type: "commit" }] },
+			{ truncated: false, tree: [{ ...SOURCE_FILE, mode: undefined }] },
+			{ truncated: false, tree: [{ ...SOURCE_FILE, sha: "main" }] },
+			{ truncated: false, tree: [{ ...SOURCE_FILE, size: undefined }] },
+			{ truncated: false, tree: [{ ...SOURCE_FILE, size: MAX_SOURCE_BYTES + 1 }] },
+		]) {
+			const mock = sourceFetch({ tree });
+			await expect(readCredentialImpactSource(REPO, SOURCE_ID, TOKEN, mock)).rejects.toMatchObject({
+				failure: "invalid_response",
+			});
+			expect(mock.requests).toHaveLength(3);
+		}
+		const missing = sourceFetch({
+			tree: { truncated: false, tree: [{ ...SOURCE_FILE, path: "other.json" }] },
+		});
+		await expect(readCredentialImpactSource(REPO, SOURCE_ID, TOKEN, missing)).rejects.toMatchObject(
+			{
+				failure: "not_found",
+			},
+		);
+		expect(missing.requests).toHaveLength(3);
+	});
+
+	it("accepts exactly 64 KiB with no Content-Length, and rejects excess actual bytes with any header", async () => {
+		const tree = { truncated: false, tree: [{ ...SOURCE_FILE, size: MAX_SOURCE_BYTES }] };
+		const paddedJson = EMPTY_JSON.padEnd(MAX_SOURCE_BYTES);
+		const exact = sourceFetch({ tree, blob: () => new Response(paddedJson) });
+		await expect(readCredentialImpactSource(REPO, SOURCE_ID, TOKEN, exact)).resolves.toMatchObject({
+			projection: EMPTY_PROJECTION,
+		});
+
+		for (const length of [undefined, "5", "unknown"]) {
+			const headers = length === undefined ? undefined : { "Content-Length": length };
+			let cancelled = false;
+			const mock = sourceFetch({
+				tree,
+				blob: () =>
+					new Response(
+						new ReadableStream({
+							start(controller) {
+								controller.enqueue(new TextEncoder().encode(paddedJson));
+								controller.enqueue(Uint8Array.of(32));
+							},
+							cancel() {
+								cancelled = true;
+							},
+						}),
+						{ headers },
+					),
+			});
+			await expect(readCredentialImpactSource(REPO, SOURCE_ID, TOKEN, mock)).rejects.toMatchObject({
+				failure: "invalid_response",
+			});
+			expect(cancelled).toBe(true);
+		}
+	});
+
+	it("rejects an oversized Content-Length before reading and a body shorter than the Git tree size", async () => {
+		let pulled = false;
+		const oversized = sourceFetch({
+			blob: () =>
+				new Response(
+					new ReadableStream(
+						{
+							pull() {
+								pulled = true;
+							},
+						},
+						{ highWaterMark: 0 },
+					),
+					{ headers: { "Content-Length": String(MAX_SOURCE_BYTES + 1) } },
+				),
+		});
+		await expect(
+			readCredentialImpactSource(REPO, SOURCE_ID, TOKEN, oversized),
+		).rejects.toMatchObject({
+			failure: "invalid_response",
+		});
+		expect(pulled).toBe(false);
+		const short = sourceFetch({ blob: () => new Response("{}") });
+		await expect(readCredentialImpactSource(REPO, SOURCE_ID, TOKEN, short)).rejects.toMatchObject({
+			failure: "invalid_response",
+		});
+	});
+
+	it("sanitizes all errors and distinguishes invalid files from explicit empty projections", async () => {
+		const sensitive = "raw fixture text";
+		const invalidContent = [
+			new TextEncoder().encode(sensitive),
+			new TextEncoder().encode(JSON.stringify({ ...EMPTY_PROJECTION, [sensitive]: sensitive })),
+			Uint8Array.of(255),
+		];
+		const invalidMocks = invalidContent.map((bytes) =>
+			sourceFetch({
+				tree: { truncated: false, tree: [{ ...SOURCE_FILE, size: bytes.byteLength }] },
+				blob: () => new Response(bytes),
+			}),
+		);
+		for (const [mock, failure] of [
+			...invalidMocks.map((mock) => [mock, "invalid_response"] as const),
+			[sourceFetch({ blob: () => new Response(sensitive, { status: 404 }) }), "not_found"],
+			[
+				sourceFetch({
+					blob: () =>
+						new Response(null, {
+							status: 302,
+							headers: { Location: `https://example.test/${sensitive}` },
+						}),
+				}),
+				"invalid_response",
+			],
+			[
+				fakeFetch(() => {
+					throw new Error(sensitive);
+				}),
+				"unavailable",
+			],
+		] as const) {
+			await expect(readCredentialImpactSource(REPO, SOURCE_ID, TOKEN, mock)).rejects.toMatchObject({
+				name: "UpstreamError",
+				service: "github",
+				failure,
+				message: "GitHub credential impact source could not be read",
+				cause: undefined,
+			});
+		}
 	});
 });
