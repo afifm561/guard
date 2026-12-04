@@ -15,13 +15,13 @@ export default defineConfig({
 	workers: process.env.CI ? 2 : undefined,
 	reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
 	use: {
-		baseURL: `http://localhost:${PORT}`,
+		baseURL: `http://127.0.0.1:${PORT}`,
 		trace: "retain-on-failure",
 	},
 	projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 	webServer: {
 		command: "node e2e/server.mjs",
-		url: `http://localhost:${PORT}/login`,
+		url: `http://127.0.0.1:${PORT}/login`,
 		reuseExistingServer: false,
 		timeout: 120_000,
 		stdout: "pipe",

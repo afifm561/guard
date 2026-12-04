@@ -1,4 +1,10 @@
-import { type Browser, type BrowserContext, test as base, expect } from "@playwright/test";
+import {
+	type Browser,
+	type BrowserContext,
+	type BrowserContextOptions,
+	test as base,
+	expect,
+} from "@playwright/test";
 
 /**
  * Better Auth limits sign-ups and sign-ins to a few per 10 seconds per client address, and
@@ -11,29 +17,65 @@ function clientHeaders(): Record<string, string> {
 	return { "cf-connecting-ip": `10.${octet()}.${octet()}.${1 + (octet() % 254)}` };
 }
 
-export const test = base.extend<{ nothingRefused: undefined }>({
+async function localBrowserContext(
+	browser: Browser,
+	baseURL: string | undefined,
+	options: Pick<BrowserContextOptions, "extraHTTPHeaders" | "storageState" | "viewport">,
+): Promise<BrowserContext> {
+	const server = new URL(baseURL ?? "http://127.0.0.1:4762");
+	if (server.protocol !== "http:" || server.hostname !== "127.0.0.1") {
+		throw new Error("Guard browser tests require a loopback server");
+	}
+	const context = await browser.newContext({
+		...options,
+		baseURL: server.origin,
+		extraHTTPHeaders: options.extraHTTPHeaders ?? clientHeaders(),
+		serviceWorkers: "block",
+	});
+	try {
+		// Only the exact loopback origin of the test server is reachable.
+		await context.route(/./, (route) =>
+			new URL(route.request().url()).origin === server.origin ? route.continue() : route.abort(),
+		);
+		return context;
+	} catch (error) {
+		await context.close();
+		throw error;
+	}
+}
+
+export async function withLocalBrowserContext(
+	browser: Browser,
+	baseURL: string | undefined,
+	options: Pick<BrowserContextOptions, "extraHTTPHeaders" | "storageState" | "viewport">,
+	use: (context: BrowserContext) => Promise<void>,
+): Promise<void> {
+	const context = await localBrowserContext(browser, baseURL, options);
+	try {
+		// A CSP refusal can leave a page looking right even though its scripts never ran.
+		const refused: string[] = [];
+		context.on("console", (message) => {
+			if (message.text().includes("Content Security Policy")) refused.push(message.text());
+		});
+		await use(context);
+		expect(refused).toEqual([]);
+	} finally {
+		await context.close();
+	}
+}
+
+export const test = base.extend({
 	// biome-ignore lint/correctness/noEmptyPattern: Playwright needs the pattern to see that no fixture is used
 	extraHTTPHeaders: async ({}, use) => {
 		await use(clientHeaders());
 	},
-	// A script a page's policy blocks leaves a page that can look right and do nothing, and the Worker
-	// tests see the same HTML either way. So in every test here, a refusal is a failure.
-	nothingRefused: [
-		async ({ context }, use) => {
-			const refused: string[] = [];
-			context.on("console", (message) => {
-				if (message.text().includes("Content Security Policy")) refused.push(message.text());
-			});
-			await use(undefined);
-			expect(refused).toEqual([]);
-		},
-		{ auto: true },
-	],
+	context: ({ browser, baseURL, extraHTTPHeaders }, use) =>
+		withLocalBrowserContext(browser, baseURL, { extraHTTPHeaders }, use),
 });
 
 export { expect };
 
 /** A second, separate browser: its own storage, cookies and client address. */
 export function newBrowserContext(browser: Browser): Promise<BrowserContext> {
-	return browser.newContext({ extraHTTPHeaders: clientHeaders() });
+	return localBrowserContext(browser, undefined, {});
 }
