@@ -21,7 +21,78 @@ function reject(value: unknown) {
 	);
 }
 
+const run = {
+	repository: "Example/build.deploy",
+	runId: "12345678901234567890",
+	from: "2024-02-29T11:09:25.000Z",
+	to: incident.observedAt,
+};
+
+function withRuns(verifiedRuns: unknown, dependency = "different-credential") {
+	return projection({
+		...incident,
+		impact: [{ ...incident.impact[0], dependency, verifiedRuns }],
+	});
+}
+
 describe("credential impact projection", () => {
+	it("keeps v1 incidents valid with or without verified runs", () => {
+		const legacy = projection(incident);
+		const verified = withRuns([
+			run,
+			{ ...run, runId: "1" },
+			{ ...run, repository: "Example/other-build" },
+		]);
+		expect(parseCredentialImpactProjection(legacy)).toEqual(legacy);
+		expect(parseCredentialImpactProjection(verified)).toEqual(verified);
+	});
+
+	it("accepts only bounded, distinct run references on different-credential rows", () => {
+		for (const runs of [
+			null,
+			undefined,
+			[],
+			[run, ...["1", "2", "3"].map((runId) => ({ ...run, runId }))],
+			[run, { ...run, repository: "example/BUILD.deploy" }],
+			[{ ...run, url: "https://example.test/run" }],
+		]) {
+			reject(withRuns(runs));
+		}
+		for (const dependency of ["confirmed", "unknown"]) reject(withRuns([run], dependency));
+	});
+
+	it("rejects unsafe or noncanonical repository and run identifiers", () => {
+		for (const repository of [
+			"https://github.com/Example/build",
+			"//Example/build",
+			"Example/../build",
+			"Example/..",
+			"Example/build#fragment",
+			"Example/build?tab=actions",
+			"Example/build%2Fother",
+			"Example/build\\other",
+			"Example/build/",
+			" Example/build",
+			"Example/build\n",
+		]) {
+			reject(withRuns([{ ...run, repository }]));
+		}
+		for (const runId of [1, "0", "01", "-1", "1e3", "1/2", "1?x", "1\n", "1".repeat(21)]) {
+			reject(withRuns([{ ...run, runId }]));
+		}
+	});
+
+	it("rejects non-UTC, inverted, or future provider intervals", () => {
+		for (const window of [
+			{ from: "2024-02-29T11:09:25.001Z" },
+			{ to: "2024-02-29T11:09:25.001Z" },
+			{ from: "2024-02-29T11:09:25+00:00" },
+			{ to: "2024-02-30T11:09:25Z" },
+		]) {
+			reject(withRuns([{ ...run, ...window }]));
+		}
+	});
+
 	it("accepts empty input and the boundary counts without changing the validated data", () => {
 		expect(parseCredentialImpactProjection(projection())).toEqual(projection());
 		const twenty = Array.from({ length: 20 }, (_, index) => ({
