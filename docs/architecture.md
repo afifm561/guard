@@ -349,7 +349,9 @@ existing Track issue key and a `legacyRevision` with the last accepted v1 revisi
 an incident with no legacy report. Each Track issue may be mapped only once. Record this baseline
 when adopting the journal and keep it fixed as further source revisions arrive. Guard reads only
 `security/credential-impact-v2.json` in this mode and rejects the whole snapshot if it contains
-an unmapped ID. One unchanged report at adoption advances the stored revision quietly. Changes
+an unmapped ID. The first accepted revision pins the mapping to the workspace's actual legacy
+revision. After adoption that issue accepts only newer observations from the same source ID
+and baseline. One unchanged report at adoption advances the stored revision quietly. Changes
 to the material impact still follow the existing notification policy. Disable the feed while
 correcting source or mapping errors.
 

@@ -57,6 +57,7 @@ describe("credential impact projection", () => {
 			source(v2, { ...v2, incidentId: `inc-${"3".repeat(32)}` }),
 			source(v2, { ...v2, observationId: `obs-${"3".repeat(32)}` }),
 			source({ ...v2, impact: [{ ...incident.impact[0], component: issue.toLowerCase() }] }),
+			source({ ...v2, impact: [{ ...incident.impact[0], dependency: "different-credential" }] }),
 			source({
 				...v2,
 				impact: [

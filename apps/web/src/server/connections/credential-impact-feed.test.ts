@@ -84,11 +84,14 @@ async function revisions() {
 	return (
 		await db.$client
 			.prepare(
-				"SELECT issue_key, revision, material_hash, notice_state, report_json FROM credential_impact_revision ORDER BY issue_key, revision",
+				`SELECT issue_key, revision, source_incident_id, source_revision, material_hash, notice_state, report_json
+				FROM credential_impact_revision ORDER BY issue_key, revision`,
 			)
 			.all<{
 				issue_key: string;
 				revision: number;
+				source_incident_id: string | null;
+				source_revision: number | null;
 				material_hash: string;
 				notice_state: string;
 				report_json: string;
@@ -135,15 +138,30 @@ describe("scanCredentialImpactDue", () => {
 	it("adopts a mapped v2 journal without duplicating a legacy material update", async () => {
 		const { issue, ...facts } = incident;
 		const incidentId = `inc-${"1".repeat(32)}`;
-		const v2Settings = {
+		const v2Settings = (legacyRevision: number, trackIssue = issue) => ({
 			...settings,
 			CREDENTIAL_IMPACT_SOURCE: JSON.stringify({
 				...JSON.parse(settings.CREDENTIAL_IMPACT_SOURCE),
-				projectionV2: { [incidentId]: { issue, legacyRevision: 4 } },
+				projectionV2: { [incidentId]: { issue: trackIssue, legacyRevision } },
 			}),
-		};
+		});
 		const v2 = {
 			...facts,
+			impact: facts.impact.map((row) =>
+				row.dependency === "different-credential"
+					? {
+							...row,
+							verifiedRuns: [
+								{
+									repository: "example/build",
+									runId: "2",
+									from: "2026-12-03T11:00:00Z",
+									to: "2026-12-03T11:15:00Z",
+								},
+							],
+						}
+					: row,
+			),
 			incidentId,
 			observationId: `obs-${"2".repeat(32)}`,
 			materialRevision: 1,
@@ -161,11 +179,14 @@ describe("scanCredentialImpactDue", () => {
 			nextAction: "close",
 		};
 		await setEnabled(true);
-		readSource.mockResolvedValueOnce(source({ ...incident, revision: 4 }));
+		readSource
+			.mockResolvedValueOnce(source({ ...incident, revision: 4 }))
+			.mockResolvedValueOnce(source({ ...incident, revision: 9 }));
 		await scanCredentialImpactDue({ db, settings }, start);
 		const legacyFinding = await finding();
 
 		readSourceV2
+			.mockResolvedValueOnce(candidate({ ...changed, revision: 4 }))
 			.mockResolvedValueOnce(candidate(v2))
 			.mockResolvedValueOnce(candidate(v2))
 			.mockResolvedValueOnce(candidate({ ...changed, observedAt: "2026-12-03T11:30:00Z" }))
@@ -177,19 +198,29 @@ describe("scanCredentialImpactDue", () => {
 				}),
 			)
 			.mockResolvedValueOnce(candidate(changed))
+			.mockResolvedValueOnce(candidate(v2))
+			.mockResolvedValueOnce(candidate(changed))
 			.mockResolvedValueOnce(candidate(v2));
-		const scan = (slot: number) =>
-			scanCredentialImpactDue({ db, settings: v2Settings }, start + slot * hour);
-		expect(await scan(1)).toEqual({ scanned: 1, failed: 0 });
-		expect(await finding()).toEqual(legacyFinding);
+		const scan = (slot: number, options = v2Settings(4)) =>
+			scanCredentialImpactDue({ db, settings: options }, start + slot * hour);
+		expect(await scan(1, v2Settings(3))).toEqual({ scanned: 1, failed: 0 });
+		expect((await revisions()).map(({ revision }) => revision)).toEqual([4]);
 		expect(await scan(2)).toEqual({ scanned: 1, failed: 0 });
-		expect(await scan(3)).toEqual({ scanned: 1, failed: 0 });
-		expect(await scan(4)).toEqual({ scanned: 1, failed: 1 });
 		expect(await finding()).toEqual(legacyFinding);
-		expect(await scan(5)).toEqual({ scanned: 1, failed: 0 });
+		expect(await scan(3)).toEqual({ scanned: 1, failed: 0 });
+		expect(await scan(4)).toEqual({ scanned: 1, failed: 0 });
+		expect(await scan(5)).toEqual({ scanned: 1, failed: 1 });
+		expect(await finding()).toEqual(legacyFinding);
 		expect(await scan(6)).toEqual({ scanned: 1, failed: 0 });
-		expect(readSource).toHaveBeenCalledTimes(1);
-		expect(readSourceV2).toHaveBeenCalledTimes(6);
+		expect(await scan(7, v2Settings(6))).toEqual({ scanned: 1, failed: 0 });
+		expect(await scan(8, v2Settings(0, issue.replace(/\d+$/, "999999")))).toEqual({
+			scanned: 1,
+			failed: 0,
+		});
+		expect(await scan(9)).toEqual({ scanned: 1, failed: 0 });
+		expect(await scan(10, settings)).toEqual({ scanned: 1, failed: 0 });
+		expect(readSource).toHaveBeenCalledTimes(2);
+		expect(readSourceV2).toHaveBeenCalledTimes(9);
 		expect(await finding()).toMatchObject({ id: legacyFinding?.id, track_issue_key: issue });
 		const history = await revisions();
 		expect(history.map(({ revision, notice_state }) => [revision, notice_state])).toEqual([
@@ -198,6 +229,16 @@ describe("scanCredentialImpactDue", () => {
 			[6, "pending"],
 		]);
 		expect(history.map(({ issue_key }) => issue_key)).toEqual([issue, issue, issue]);
+		expect(
+			history.map(({ source_incident_id, source_revision }) => [
+				source_incident_id,
+				source_revision,
+			]),
+		).toEqual([
+			[null, null],
+			[incidentId, 1],
+			[incidentId, 2],
+		]);
 		expect(history.every(({ report_json }) => !report_json.includes(incidentId))).toBe(true);
 	});
 

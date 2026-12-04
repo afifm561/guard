@@ -112,8 +112,9 @@ const sourceIncidentSchema = z
 	.refine(({ revision, materialRevision }) => materialRevision <= revision)
 	.refine(({ impact }) =>
 		impact.every(
-			({ component, verifiedRuns }) =>
+			({ component, dependency, verifiedRuns }) =>
 				!trackKey.test(component) &&
+				(dependency !== "different-credential" || verifiedRuns !== undefined) &&
 				(verifiedRuns?.every(({ repository }) =>
 					repository.split("/").every((part) => !trackKey.test(part)),
 				) ??

@@ -75,7 +75,10 @@ const fence = `feed.organization_id = ?1 AND feed.connection_id = ?2 AND feed.bi
 const release = `UPDATE credential_impact_feed AS feed SET scan_started_at = NULL, next_scan_at = ?8
 	WHERE ${fence}`;
 
-async function reportRow(incident: CredentialImpactIncident, legacyRevision?: number) {
+async function reportRow(
+	incident: CredentialImpactIncident,
+	source?: { incidentId: string; revision: number; legacyRevision: number },
+) {
 	const impact = [...incident.impact].sort((a, b) =>
 		a.component < b.component ? -1 : a.component > b.component ? 1 : 0,
 	);
@@ -89,7 +92,7 @@ async function reportRow(incident: CredentialImpactIncident, legacyRevision?: nu
 	return {
 		id: crypto.randomUUID(),
 		report: { ...incident, impact },
-		legacyRevision,
+		source,
 		title: TITLES[incident.state],
 		link: `https://track.gateweave.com/gateweave/issue/${incident.issue}`,
 		hash: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
@@ -103,7 +106,9 @@ const newer = `WITH incoming AS (
 		json_extract(value, '$.id') AS id,
 		json_extract(value, '$.report.issue') AS issue_key,
 		json_extract(value, '$.report.revision') AS revision,
-		json_extract(value, '$.legacyRevision') AS legacy_revision,
+		json_extract(value, '$.source.incidentId') AS source_incident_id,
+		json_extract(value, '$.source.revision') AS source_revision,
+		json_extract(value, '$.source.legacyRevision') AS legacy_revision,
 		json_extract(value, '$.report.state') AS state,
 		json_extract(value, '$.report.severity') AS severity,
 		json_extract(value, '$.title') AS title,
@@ -121,11 +126,26 @@ const newer = `WITH incoming AS (
 			WHERE history.organization_id = ?1 AND history.issue_key = incoming.issue_key
 		)
 	WHERE (previous.revision IS NULL OR incoming.revision > previous.revision)
-		AND (incoming.legacy_revision IS NULL OR (
-			incoming.legacy_revision <= coalesce(previous.revision, 0)
-			AND (previous.revision IS NULL OR julianday(json_extract(incoming.report_json, '$.observedAt'))
-				>= julianday(json_extract(previous.report_json, '$.observedAt')))
-		))
+		AND (
+			(incoming.source_incident_id IS NULL AND previous.source_incident_id IS NULL)
+			OR (incoming.source_incident_id IS NOT NULL
+				AND (
+					(previous.source_incident_id IS NULL
+						AND incoming.legacy_revision = coalesce(previous.revision, 0))
+					OR (previous.source_incident_id = incoming.source_incident_id
+						AND incoming.legacy_revision = previous.revision - previous.source_revision
+						AND incoming.source_revision > previous.source_revision)
+				)
+				AND (previous.revision IS NULL
+					OR julianday(json_extract(incoming.report_json, '$.observedAt'))
+						>= julianday(json_extract(previous.report_json, '$.observedAt')))
+				AND NOT EXISTS (
+					SELECT 1 FROM credential_impact_revision AS bound
+					WHERE bound.organization_id = ?1 AND bound.source_incident_id = incoming.source_incident_id
+						AND bound.issue_key <> incoming.issue_key
+				)
+			)
+		)
 		AND EXISTS (SELECT 1 FROM credential_impact_feed AS feed WHERE ${fence})
 )`;
 
@@ -153,8 +173,8 @@ const upsertFindings = `${newer}
 
 const insertRevisions = `${newer}
 	INSERT INTO credential_impact_revision (organization_id, issue_key, revision, connection_id,
-		source_commit, material_hash, report_json, accepted_at, notice_state)
-	SELECT ?1, issue_key, revision, ?2, ?10, material_hash, report_json, ?8,
+		source_commit, source_incident_id, source_revision, material_hash, report_json, accepted_at, notice_state)
+	SELECT ?1, issue_key, revision, ?2, ?10, source_incident_id, source_revision, material_hash, report_json, ?8,
 		CASE
 			WHEN previous_hash IS NULL AND state = 'active-exposure' THEN 'pending'
 			WHEN previous_hash IS NOT NULL AND previous_hash <> material_hash THEN 'pending'
@@ -203,7 +223,7 @@ async function readReports(
 						nextAction,
 						impact,
 					},
-					mapping.legacyRevision,
+					{ incidentId, revision, legacyRevision: mapping.legacyRevision },
 				);
 			},
 		),
