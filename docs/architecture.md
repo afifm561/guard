@@ -343,6 +343,16 @@ checking the repository identity and privacy. The connection opt-in and saved to
 again before accepting a revision. Findings stay visible during a source error and use their
 existing Track incident. The report treats an explicitly resolved revision as an update.
 
+To consume the compiled v2 projection, add a `projectionV2` object to the same deployment
+variable. Its keys are the source's opaque incident IDs. Each value has an `issue` with the
+existing Track issue key and a `legacyRevision` with the last accepted v1 revision, or zero for
+an incident with no legacy report. Each Track issue may be mapped only once. Record this baseline
+when adopting the journal and keep it fixed as further source revisions arrive. Guard reads only
+`security/credential-impact-v2.json` in this mode and rejects the whole snapshot if it contains
+an unmapped ID. One unchanged report at adoption advances the stored revision quietly. Changes
+to the material impact still follow the existing notification policy. Disable the feed while
+correcting source or mapping errors.
+
 Credential impact shares the workspace's normal alert preferences and hourly slot, and sends to
 verified addresses. Guard claims recipient and revision pairs before sending and checks each
 recipient and the current binding again at handoff. Disabling closes the feed's queued notices. If several versions are waiting for one incident,

@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { parseCredentialImpactProjection } from "./credential-impact";
+import {
+	parseCredentialImpactProjection,
+	parseCredentialImpactSourceProjection,
+} from "./credential-impact";
 import { UpstreamError } from "./errors";
 import { apiBase, type FetchOptions, readJson, retryAfterSeconds, send } from "./http";
 import { type LockfileFormat, lockfileFormat } from "./lockfiles";
@@ -15,6 +18,7 @@ const GITHUB_API = "https://api.github.com";
 /** Lockfiles past this are skipped rather than read into a Worker's memory. */
 export const MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
 const CREDENTIAL_IMPACT_PATH = "security/credential-impact.json";
+const CREDENTIAL_IMPACT_V2_PATH = "security/credential-impact-v2.json";
 const MAX_CREDENTIAL_IMPACT_BYTES = 64 * 1024;
 
 function headers(token: string, accept = "application/vnd.github+json"): HeadersInit {
@@ -237,7 +241,32 @@ export async function readCredentialImpactSource(
 	expectedRepositoryId: number,
 	token: string,
 	options: FetchOptions = {},
-): Promise<{ commit: string; projection: ReturnType<typeof parseCredentialImpactProjection> }> {
+) {
+	return readImpactFile(repo, expectedRepositoryId, token, options, {
+		path: CREDENTIAL_IMPACT_PATH,
+		parse: parseCredentialImpactProjection,
+	});
+}
+
+export async function readCredentialImpactSourceV2(
+	repo: RepositoryName,
+	expectedRepositoryId: number,
+	token: string,
+	options: FetchOptions = {},
+) {
+	return readImpactFile(repo, expectedRepositoryId, token, options, {
+		path: CREDENTIAL_IMPACT_V2_PATH,
+		parse: parseCredentialImpactSourceProjection,
+	});
+}
+
+async function readImpactFile<Projection>(
+	repo: RepositoryName,
+	expectedRepositoryId: number,
+	token: string,
+	options: FetchOptions,
+	fileSpec: { path: string; parse: (body: unknown) => Projection },
+): Promise<{ commit: string; projection: Projection }> {
 	try {
 		if (
 			!Number.isSafeInteger(expectedRepositoryId) ||
@@ -271,7 +300,7 @@ export async function readCredentialImpactSource(
 			await request(`/git/trees/${commit}?recursive=1`),
 			sourceTreeResponse,
 		);
-		const matches = tree.filter(({ path }) => path === CREDENTIAL_IMPACT_PATH);
+		const matches = tree.filter(({ path }) => path === fileSpec.path);
 		const [file] = matches;
 		if (!file) throw new UpstreamError("github", "not_found", "Missing credential impact file");
 		if (
@@ -288,7 +317,7 @@ export async function readCredentialImpactSource(
 			await request(`/git/blobs/${file.sha}`, true),
 			file.size,
 		);
-		return { commit, projection: parseCredentialImpactProjection(body) };
+		return { commit, projection: fileSpec.parse(body) };
 	} catch (error) {
 		// Network and JSON errors from the shared transport may carry untrusted causes.
 		const upstream = error instanceof UpstreamError ? error : undefined;

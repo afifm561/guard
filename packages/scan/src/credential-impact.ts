@@ -56,34 +56,70 @@ const impactSchema = z
 			(row.dependency === "different-credential" && row.verifiedRuns !== undefined),
 	);
 
+const incidentFields = {
+	observedAt: utcTimestamp,
+	severity: z.enum(["high", "critical"]),
+	state: z.enum(["active-exposure", "contained", "resolved"]),
+	nextAction: z.enum([
+		"verify-consumers",
+		"verify-replacement",
+		"revoke-old-credential",
+		"review-activity",
+		"close",
+	]),
+	impact: boundedArray(impactSchema, 1, 12).refine((entries) =>
+		unique(entries.map(({ component }) => component)),
+	),
+};
+
+function validRunWindows({
+	observedAt,
+	impact,
+}: {
+	observedAt: string;
+	impact: z.infer<typeof impactSchema>[];
+}) {
+	const observedTime = Date.parse(observedAt);
+	return impact.every(
+		({ verifiedRuns }) =>
+			verifiedRuns?.every(({ from, to }) => {
+				const end = Date.parse(to);
+				return Date.parse(from) <= end && end <= observedTime;
+			}) ?? true,
+	);
+}
+
 const incidentSchema = z
 	.strictObject({
+		...incidentFields,
 		issue: z.string().regex(/^SEC-[1-9][0-9]{0,5}$/),
 		revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
-		observedAt: utcTimestamp,
-		severity: z.enum(["high", "critical"]),
-		state: z.enum(["active-exposure", "contained", "resolved"]),
-		nextAction: z.enum([
-			"verify-consumers",
-			"verify-replacement",
-			"revoke-old-credential",
-			"review-activity",
-			"close",
-		]),
-		impact: boundedArray(impactSchema, 1, 12).refine((entries) =>
-			unique(entries.map(({ component }) => component)),
-		),
 	})
-	.refine(({ observedAt, impact }) => {
-		const observedTime = Date.parse(observedAt);
-		return impact.every(
-			({ verifiedRuns }) =>
-				verifiedRuns?.every(({ from, to }) => {
-					const end = Date.parse(to);
-					return Date.parse(from) <= end && end <= observedTime;
-				}) ?? true,
-		);
-	});
+	.refine(validRunWindows);
+
+export const credentialImpactIncidentId = /^inc-[a-f0-9]{32}$/;
+const sourceRevision = z.number().int().min(1).max(1000);
+const trackKey = /^[a-z][a-z0-9]+-[1-9][0-9]*$/i;
+const sourceIncidentSchema = z
+	.strictObject({
+		...incidentFields,
+		incidentId: z.string().regex(credentialImpactIncidentId),
+		observationId: z.string().regex(/^obs-[a-f0-9]{32}$/),
+		revision: sourceRevision,
+		materialRevision: sourceRevision,
+	})
+	.refine(validRunWindows)
+	.refine(({ revision, materialRevision }) => materialRevision <= revision)
+	.refine(({ impact }) =>
+		impact.every(
+			({ component, verifiedRuns }) =>
+				!trackKey.test(component) &&
+				(verifiedRuns?.every(({ repository }) =>
+					repository.split("/").every((part) => !trackKey.test(part)),
+				) ??
+					true),
+		),
+	);
 
 const projectionSchema = z.strictObject({
 	version: z.literal(1),
@@ -93,13 +129,31 @@ const projectionSchema = z.strictObject({
 });
 
 export type CredentialImpactIncident = z.infer<typeof incidentSchema>;
+export type CredentialImpactSourceIncident = z.infer<typeof sourceIncidentSchema>;
 
-export function parseCredentialImpactProjection(value: unknown): z.infer<typeof projectionSchema> {
+const sourceProjectionSchema = z.strictObject({
+	version: z.literal(2),
+	incidents: boundedArray(sourceIncidentSchema, 0, 20).refine(
+		(incidents) =>
+			unique(incidents.map(({ incidentId }) => incidentId)) &&
+			unique(incidents.map(({ observationId }) => observationId)),
+	),
+});
+
+function parseProjection<Projection>(value: unknown, schema: z.ZodType<Projection>): Projection {
 	try {
-		const result = projectionSchema.safeParse(value);
+		const result = schema.safeParse(value);
 		if (result.success) return result.data;
 	} catch {
 		// An unknown value can throw during property access. Discard that error too.
 	}
 	throw new Error("Invalid credential impact projection");
+}
+
+export function parseCredentialImpactProjection(value: unknown) {
+	return parseProjection(value, projectionSchema);
+}
+
+export function parseCredentialImpactSourceProjection(value: unknown) {
+	return parseProjection(value, sourceProjectionSchema);
 }

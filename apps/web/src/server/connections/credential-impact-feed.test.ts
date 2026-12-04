@@ -1,7 +1,9 @@
 import {
 	type CredentialImpactIncident,
 	parseCredentialImpactProjection,
+	parseCredentialImpactSourceProjection,
 	readCredentialImpactSource,
+	readCredentialImpactSourceV2,
 	UpstreamError,
 } from "@gateweave/guard-scan";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,9 +18,11 @@ import { tokenPlace } from "./tokens";
 vi.mock("@gateweave/guard-scan", async (original) => ({
 	...(await original<typeof import("@gateweave/guard-scan")>()),
 	readCredentialImpactSource: vi.fn(),
+	readCredentialImpactSourceV2: vi.fn(),
 }));
 
 const readSource = vi.mocked(readCredentialImpactSource);
+const readSourceV2 = vi.mocked(readCredentialImpactSourceV2);
 const workspace = "impact-workspace";
 const connection = "impact-connection";
 const repositoryId = 42;
@@ -101,6 +105,7 @@ function finding() {
 
 beforeEach(async () => {
 	readSource.mockReset();
+	readSourceV2.mockReset();
 	const storage = await migratedD1("credential-impact-feed");
 	dispose = storage.dispose;
 	db = createDb(storage.d1);
@@ -127,6 +132,75 @@ afterEach(async () => {
 });
 
 describe("scanCredentialImpactDue", () => {
+	it("adopts a mapped v2 journal without duplicating a legacy material update", async () => {
+		const { issue, ...facts } = incident;
+		const incidentId = `inc-${"1".repeat(32)}`;
+		const v2Settings = {
+			...settings,
+			CREDENTIAL_IMPACT_SOURCE: JSON.stringify({
+				...JSON.parse(settings.CREDENTIAL_IMPACT_SOURCE),
+				projectionV2: { [incidentId]: { issue, legacyRevision: 4 } },
+			}),
+		};
+		const v2 = {
+			...facts,
+			incidentId,
+			observationId: `obs-${"2".repeat(32)}`,
+			materialRevision: 1,
+		};
+		const candidate = (...incidents: unknown[]) => ({
+			commit: "b".repeat(40),
+			projection: parseCredentialImpactSourceProjection({ version: 2, incidents }),
+		});
+		const changed = {
+			...v2,
+			observationId: `obs-${"3".repeat(32)}`,
+			revision: 2,
+			materialRevision: 2,
+			state: "resolved",
+			nextAction: "close",
+		};
+		await setEnabled(true);
+		readSource.mockResolvedValueOnce(source({ ...incident, revision: 4 }));
+		await scanCredentialImpactDue({ db, settings }, start);
+		const legacyFinding = await finding();
+
+		readSourceV2
+			.mockResolvedValueOnce(candidate(v2))
+			.mockResolvedValueOnce(candidate(v2))
+			.mockResolvedValueOnce(candidate({ ...changed, observedAt: "2026-12-03T11:30:00Z" }))
+			.mockResolvedValueOnce(
+				candidate(changed, {
+					...v2,
+					incidentId: `inc-${"4".repeat(32)}`,
+					observationId: `obs-${"4".repeat(32)}`,
+				}),
+			)
+			.mockResolvedValueOnce(candidate(changed))
+			.mockResolvedValueOnce(candidate(v2));
+		const scan = (slot: number) =>
+			scanCredentialImpactDue({ db, settings: v2Settings }, start + slot * hour);
+		expect(await scan(1)).toEqual({ scanned: 1, failed: 0 });
+		expect(await finding()).toEqual(legacyFinding);
+		expect(await scan(2)).toEqual({ scanned: 1, failed: 0 });
+		expect(await scan(3)).toEqual({ scanned: 1, failed: 0 });
+		expect(await scan(4)).toEqual({ scanned: 1, failed: 1 });
+		expect(await finding()).toEqual(legacyFinding);
+		expect(await scan(5)).toEqual({ scanned: 1, failed: 0 });
+		expect(await scan(6)).toEqual({ scanned: 1, failed: 0 });
+		expect(readSource).toHaveBeenCalledTimes(1);
+		expect(readSourceV2).toHaveBeenCalledTimes(6);
+		expect(await finding()).toMatchObject({ id: legacyFinding?.id, track_issue_key: issue });
+		const history = await revisions();
+		expect(history.map(({ revision, notice_state }) => [revision, notice_state])).toEqual([
+			[4, "pending"],
+			[5, "quiet"],
+			[6, "pending"],
+		]);
+		expect(history.map(({ issue_key }) => issue_key)).toEqual([issue, issue, issue]);
+		expect(history.every(({ report_json }) => !report_json.includes(incidentId))).toBe(true);
+	});
+
 	it("requires an opted-in, due workspace and an exact repo before opening the token", async () => {
 		expect(await scanCredentialImpactDue({ db, settings }, start)).toEqual({
 			scanned: 0,

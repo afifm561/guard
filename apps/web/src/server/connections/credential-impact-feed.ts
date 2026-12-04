@@ -1,4 +1,8 @@
-import { type CredentialImpactIncident, readCredentialImpactSource } from "@gateweave/guard-scan";
+import {
+	type CredentialImpactIncident,
+	readCredentialImpactSource,
+	readCredentialImpactSourceV2,
+} from "@gateweave/guard-scan";
 import type { Database } from "../db";
 import { isSealer, sealerFor } from "../secrets";
 import {
@@ -71,7 +75,7 @@ const fence = `feed.organization_id = ?1 AND feed.connection_id = ?2 AND feed.bi
 const release = `UPDATE credential_impact_feed AS feed SET scan_started_at = NULL, next_scan_at = ?8
 	WHERE ${fence}`;
 
-async function reportRow(incident: CredentialImpactIncident) {
+async function reportRow(incident: CredentialImpactIncident, legacyRevision?: number) {
 	const impact = [...incident.impact].sort((a, b) =>
 		a.component < b.component ? -1 : a.component > b.component ? 1 : 0,
 	);
@@ -85,6 +89,7 @@ async function reportRow(incident: CredentialImpactIncident) {
 	return {
 		id: crypto.randomUUID(),
 		report: { ...incident, impact },
+		legacyRevision,
 		title: TITLES[incident.state],
 		link: `https://track.gateweave.com/gateweave/issue/${incident.issue}`,
 		hash: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
@@ -98,6 +103,7 @@ const newer = `WITH incoming AS (
 		json_extract(value, '$.id') AS id,
 		json_extract(value, '$.report.issue') AS issue_key,
 		json_extract(value, '$.report.revision') AS revision,
+		json_extract(value, '$.legacyRevision') AS legacy_revision,
 		json_extract(value, '$.report.state') AS state,
 		json_extract(value, '$.report.severity') AS severity,
 		json_extract(value, '$.title') AS title,
@@ -115,6 +121,11 @@ const newer = `WITH incoming AS (
 			WHERE history.organization_id = ?1 AND history.issue_key = incoming.issue_key
 		)
 	WHERE (previous.revision IS NULL OR incoming.revision > previous.revision)
+		AND (incoming.legacy_revision IS NULL OR (
+			incoming.legacy_revision <= coalesce(previous.revision, 0)
+			AND (previous.revision IS NULL OR julianday(json_extract(incoming.report_json, '$.observedAt'))
+				>= julianday(json_extract(previous.report_json, '$.observedAt')))
+		))
 		AND EXISTS (SELECT 1 FROM credential_impact_feed AS feed WHERE ${fence})
 )`;
 
@@ -154,6 +165,52 @@ const insertRevisions = `${newer}
 type FeedScanDeps = ScanDeps & { settings: CredentialImpactSettings };
 type FeedScanResult = { scanned: number; failed: number };
 
+async function readReports(
+	binding: CredentialImpactBinding,
+	token: string,
+	options: ReturnType<typeof upstreamOptions>,
+) {
+	const { repository, repositoryId, projectionV2 } = binding;
+	if (!projectionV2) {
+		const { commit, projection } = await readCredentialImpactSource(
+			repository,
+			repositoryId,
+			token,
+			options,
+		);
+		const rows = await Promise.all(projection.incidents.map((incident) => reportRow(incident)));
+		return { commit, rows };
+	}
+
+	const { commit, projection } = await readCredentialImpactSourceV2(
+		repository,
+		repositoryId,
+		token,
+		options,
+	);
+	const rows = await Promise.all(
+		projection.incidents.map(
+			({ incidentId, revision, observedAt, severity, state, nextAction, impact }) => {
+				const mapping = projectionV2.get(incidentId);
+				if (!mapping) throw new Error("Unmapped credential impact incident");
+				return reportRow(
+					{
+						issue: mapping.issue,
+						revision: mapping.legacyRevision + revision,
+						observedAt,
+						severity,
+						state,
+						nextAction,
+						impact,
+					},
+					mapping.legacyRevision,
+				);
+			},
+		),
+	);
+	return { commit, rows };
+}
+
 /** Reads the one opted-in impact source. An absent incident never replaces the last accepted one. */
 export async function scanCredentialImpactDue(
 	{ db, settings }: FeedScanDeps,
@@ -176,13 +233,8 @@ export async function scanCredentialImpactDue(
 		const sealer = await sealerFor(settings, feed.organization_id);
 		if (!isSealer(sealer)) throw new Error("Credential impact token cannot be opened");
 		const token = await sealer.open(tokenPlace(feed.connection_id), feed.token_sealed);
-		const { commit, projection } = await readCredentialImpactSource(
-			binding.repository,
-			binding.repositoryId,
-			token,
-			upstreamOptions(settings),
-		);
-		const payload = JSON.stringify(await Promise.all(projection.incidents.map(reportRow)));
+		const { commit, rows } = await readReports(binding, token, upstreamOptions(settings));
+		const payload = JSON.stringify(rows);
 		if (performance.now() - started >= SCAN_LEASE_MS)
 			throw new Error("Credential impact scan lease expired");
 		const [, , released] = await db.$client.batch([
