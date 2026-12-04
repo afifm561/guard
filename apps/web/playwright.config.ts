@@ -8,7 +8,7 @@ export default defineConfig({
 	testDir: "e2e",
 	timeout: 60_000,
 	expect: { timeout: 10_000 },
-	// Tests share one server but never data: every test signs up its own user and workspace.
+	// Tests share one server. The read-only core cases share their own seeded workspace.
 	fullyParallel: true,
 	forbidOnly: Boolean(process.env.CI),
 	retries: 0,

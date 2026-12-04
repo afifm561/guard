@@ -69,8 +69,8 @@ export const test = base.extend({
 	extraHTTPHeaders: async ({}, use) => {
 		await use(clientHeaders());
 	},
-	context: ({ browser, baseURL, extraHTTPHeaders }, use) =>
-		withLocalBrowserContext(browser, baseURL, { extraHTTPHeaders }, use),
+	context: ({ browser, baseURL, extraHTTPHeaders, storageState }, use) =>
+		withLocalBrowserContext(browser, baseURL, { extraHTTPHeaders, storageState }, use),
 });
 
 export { expect };
