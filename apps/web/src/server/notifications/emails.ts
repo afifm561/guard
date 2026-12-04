@@ -67,7 +67,7 @@ function utc(timestamp: string) {
 	return timestamp.replace("T", " ").replace("Z", " UTC");
 }
 
-function impactSection(notice: CredentialImpactNotice): Section {
+function impactSection(notice: CredentialImpactNotice, trackLinkInAction: boolean): Section {
 	const { incident } = notice;
 	const rows = labeledImpact(notice);
 	const groups = [
@@ -79,6 +79,13 @@ function impactSection(notice: CredentialImpactNotice): Section {
 	for (const [heading, status] of groups) {
 		const names = rows.filter((row) => row.dependency === status).map((row) => row.label);
 		if (names.length) lines.push(`${heading}: ${names.join(", ")}.`);
+	}
+	lines.push(IMPACT_ACTION[incident.nextAction]);
+	if (!trackLinkInAction) {
+		lines.push({
+			text: "Follow the response in Track.",
+			link: { label: "Open the Track incident", url: impactTrackLink(incident.issue) },
+		});
 	}
 	for (const { label, health, verifiedRuns } of rows) {
 		if (health === "reachable") lines.push(`${label} was reachable.`);
@@ -93,10 +100,6 @@ function impactSection(notice: CredentialImpactNotice): Section {
 			});
 		}
 	}
-	lines.push(
-		IMPACT_ACTION[incident.nextAction],
-		`Track incident: ${impactTrackLink(incident.issue)}`,
-	);
 	return { title: `Credential impact (${incident.issue})`, lines };
 }
 
@@ -165,19 +168,20 @@ export function alertEmail({
 	const name = clip(workspace, 60);
 	const counts = severityCounts(findings);
 	const listed = findings.slice(0, ALERT_LISTED);
+	const incident = findings.length === 1 ? findings[0]?.credentialImpact?.incident : undefined;
 	const sections: Section[] = [];
 	for (const severity of ["critical", "high"]) {
 		const lines = listed.filter((one) => one.severity === severity).map(describe);
 		if (lines.length > 0) sections.push({ title: nameOf(severity), lines });
 	}
 	for (const finding of listed) {
-		if (finding.credentialImpact) sections.push(impactSection(finding.credentialImpact));
+		if (finding.credentialImpact)
+			sections.push(impactSection(finding.credentialImpact, !!incident));
 	}
 	const more = findings.length - listed.length;
 	if (more > 0) {
 		sections.push({ title: `And ${plural(more, "more")}`, lines: ["Findings lists all of them."] });
 	}
-	const incident = findings.length === 1 ? findings[0]?.credentialImpact?.incident : undefined;
 	const headline = incident ? IMPACT_HEADLINE[incident.state] : "New serious findings";
 	const action = incident
 		? { label: "Open the Track incident", url: impactTrackLink(incident.issue) }

@@ -142,7 +142,9 @@ describe("credential impact alerts", () => {
 		expect(email.text).not.toContain("github.com");
 		expect(email.text).toContain("Identify every service that still uses the credential.");
 		expect(email.html).toContain("Mail &amp; Reports CLI");
-		expect(email.html).toContain('href="https://track.gateweave.com/gateweave/issue/SEC-58"');
+		const track = "https://track.gateweave.com/gateweave/issue/SEC-58";
+		expect(email.text.split(track)).toHaveLength(2);
+		expect(email.html.split(`href="${track}"`)).toHaveLength(2);
 		expect(email.html).toContain('href="https://guard.example/api/unsubscribe/x"');
 		for (const part of [email.subject, email.text, email.html]) {
 			for (const forbidden of [privateComponent, privateTitle, privateSubject]) {
