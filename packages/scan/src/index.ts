@@ -1,4 +1,8 @@
 export * from "./cloudflare";
+export {
+	type CredentialImpactIncident,
+	parseCredentialImpactProjection,
+} from "./credential-impact";
 export * from "./dependencies";
 export * from "./errors";
 export * from "./fingerprint";
