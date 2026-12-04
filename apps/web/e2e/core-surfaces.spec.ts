@@ -1,13 +1,11 @@
-import type { Page } from "@playwright/test";
-import { expect, test } from "./fixtures";
+import type { BrowserContext, Page } from "@playwright/test";
+import { expect, test, withLocalBrowserContext } from "./fixtures";
 import { waitForHydration } from "./helpers";
 import { organizationOf, seedCoreRows } from "./seed";
 
 // The core surfaces with real rows: protection, findings and traffic render what a scan wrote,
 // and a browser proves the reading path end to end. Rows are seeded straight into the end-to-end
 // database (seed.ts), as no Cloudflare account exists in a test run.
-
-test.setTimeout(180_000);
 
 function person(prefix: string) {
 	const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -43,8 +41,26 @@ async function workspaceWithRows(page: Page): Promise<string> {
 	return slug;
 }
 
+// Run the read-only cases on one worker while keeping each case independent.
+test.describe.configure({ mode: "default", timeout: 180_000 });
+
+let slug: string;
+let session: Awaited<ReturnType<BrowserContext["storageState"]>>;
+test.beforeAll(async ({ browser, baseURL }) => {
+	await withLocalBrowserContext(browser, baseURL, {}, async (context) => {
+		slug = await workspaceWithRows(await context.newPage());
+		session = await context.storageState();
+	});
+});
+
+test.use({
+	// biome-ignore lint/correctness/noEmptyPattern: Playwright needs the fixture pattern
+	storageState: async ({}, use) => {
+		await use(session);
+	},
+});
+
 test("the protection page shows the seeded zone's states", async ({ page }) => {
-	const slug = await workspaceWithRows(page);
 	const response = await page.goto(`/${slug}/protection`, { waitUntil: "load" });
 	await waitForHydration(page);
 	expect(response?.status(), "protection: status").toBe(200);
@@ -69,7 +85,6 @@ test("the protection page shows the seeded zone's states", async ({ page }) => {
 });
 
 test("the findings page lists the seeded findings", async ({ page }) => {
-	const slug = await workspaceWithRows(page);
 	const response = await page.goto(`/${slug}/findings`, { waitUntil: "load" });
 	await waitForHydration(page);
 	expect(response?.status(), "findings: status").toBe(200);
@@ -83,7 +98,6 @@ test("the findings page lists the seeded findings", async ({ page }) => {
 });
 
 test("the traffic page shows the seeded day counts", async ({ page }) => {
-	const slug = await workspaceWithRows(page);
 	const response = await page.goto(`/${slug}/traffic`, { waitUntil: "load" });
 	await waitForHydration(page);
 	expect(response?.status(), "traffic: status").toBe(200);
