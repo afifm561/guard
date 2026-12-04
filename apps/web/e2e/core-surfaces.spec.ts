@@ -53,13 +53,19 @@ test("the protection page shows the seeded zone's states", async ({ page }) => {
 		page.getByRole("heading", { level: 1 }).first(),
 		"protection: the intended page",
 	).toContainText("Protection");
-	// Beyond the zone's name: the states and contents the seeded scan rows wrote.
-	await expect(page.getByText("example-e2e.com").first()).toBeVisible();
-	await expect(page.getByText("Plan: free").first()).toBeVisible();
-	// The seeded states themselves, not only the zone they belong to: rate limiting read
-	// three rules with two enabled, and bot fight mode is on.
-	await expect(page.getByText("3 rules, 2 on").first()).toBeVisible();
-	await expect(page.getByText("Bot Fight Mode").first()).toBeVisible();
+	const zoneHeading = page.getByRole("heading", { level: 3, name: "example-e2e.com", exact: true });
+	await expect(zoneHeading).toBeVisible();
+	const zone = page.getByRole("listitem").filter({ has: zoneHeading });
+	await expect(zone.getByText("Plan: free")).toBeVisible();
+	const checklist = zone.getByRole("list", { name: "Checklist", exact: true });
+	const rateLimit = checklist.getByRole("listitem").filter({
+		has: page.getByText("Rate limiting rules", { exact: true }),
+	});
+	const botFightMode = checklist.getByRole("listitem").filter({
+		has: page.getByText("Bot Fight Mode", { exact: true }),
+	});
+	await expect(rateLimit.getByText("3 rules, 2 on", { exact: true })).toBeVisible();
+	await expect(botFightMode.getByText("On", { exact: true })).toBeVisible();
 });
 
 test("the findings page lists the seeded findings", async ({ page }) => {
@@ -86,14 +92,16 @@ test("the traffic page shows the seeded day counts", async ({ page }) => {
 		page.getByRole("heading", { level: 1 }).first(),
 		"traffic: the intended page",
 	).toContainText("Traffic");
-	await expect(page.getByText("example-e2e.com").first()).toBeVisible();
-	// Beyond the zone's name: the chart of what the seeded counts make, with their totals.
+	const zoneHeading = page.getByRole("heading", { level: 2, name: "example-e2e.com", exact: true });
+	await expect(zoneHeading).toBeVisible();
+	const zone = page.getByRole("listitem").filter({ has: zoneHeading });
 	await expect(
-		page.getByText(/Stopped or challenged requests per day/).first(),
+		zone.getByRole("heading", { name: "Stopped or challenged requests per day", exact: true }),
 		"traffic: the seeded chart",
 	).toBeVisible();
+	// The zone total sums the action rows. The host count describes some of the same requests.
 	await expect(
-		page.getByText(/\d+ in all, at most \d+ on/).first(),
+		zone.getByText(/^Stopped or challenged requests per day, .+: 79 in all, at most 49 on /),
 		"traffic: the seeded totals",
 	).toBeVisible();
 });
