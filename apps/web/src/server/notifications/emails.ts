@@ -39,30 +39,67 @@ function impactTrackLink(issue: string): string {
 	return `https://track.gateweave.com/gateweave/issue/${issue}`;
 }
 
-function impactSection({ incident, componentLabels }: CredentialImpactNotice): Section {
-	const labelFor = (id: string) => clip(componentLabels.get(id) ?? "An unnamed service", 80);
+function labeledImpact({ incident, componentLabels }: CredentialImpactNotice) {
+	const rows = incident.impact.map((row) => ({
+		...row,
+		label: clip(componentLabels.get(row.component) ?? "", 80),
+	}));
+	const available = new Set(rows.map(({ label }) => label.normalize()));
+	// Reserve configured names before numbering, even when their rows come later.
+	const used = new Set(available);
+	let unnamed = 1;
+	for (const row of rows.toSorted((a, b) => a.component.localeCompare(b.component, "en"))) {
+		const { label } = row;
+		if (label && available.delete(label.normalize())) continue;
+
+		let candidate: string;
+		let suffix = 2;
+		do {
+			candidate = label ? `${label} (${suffix++})` : `Unnamed service ${unnamed++}`;
+		} while (used.has(candidate.normalize()));
+		used.add(candidate.normalize());
+		row.label = candidate;
+	}
+	return rows;
+}
+
+function utc(timestamp: string) {
+	return timestamp.replace("T", " ").replace("Z", " UTC");
+}
+
+function impactSection(notice: CredentialImpactNotice, trackLinkInAction: boolean): Section {
+	const { incident } = notice;
+	const rows = labeledImpact(notice);
 	const groups = [
 		["Confirmed to use this credential", "confirmed"],
-		["Verified to use a different credential", "different-credential"],
+		["Different credential verified for checked activity", "different-credential"],
 		["Usage still being checked", "unknown"],
 	] as const;
-	const lines = [`Evidence checked ${incident.observedAt.replace("T", " ").replace("Z", " UTC")}.`];
+	const lines: Section["lines"] = [`Evidence checked ${utc(incident.observedAt)}.`];
 	for (const [heading, status] of groups) {
-		const labels = new Set(
-			incident.impact
-				.filter((row) => row.dependency === status)
-				.map((row) => labelFor(row.component)),
-		);
-		if (labels.size) lines.push(`${heading}: ${Array.from(labels).join(", ")}.`);
+		const names = rows.filter((row) => row.dependency === status).map((row) => row.label);
+		if (names.length) lines.push(`${heading}: ${names.join(", ")}.`);
 	}
-	for (const row of incident.impact) {
-		if (row.health === "reachable") lines.push(`${labelFor(row.component)} was reachable.`);
-		if (row.health === "outage") lines.push(`${labelFor(row.component)} had a verified outage.`);
+	lines.push(IMPACT_ACTION[incident.nextAction]);
+	if (!trackLinkInAction) {
+		lines.push({
+			text: "Follow the response in Track.",
+			link: { label: "Open the Track incident", url: impactTrackLink(incident.issue) },
+		});
 	}
-	lines.push(
-		IMPACT_ACTION[incident.nextAction],
-		`Track incident: ${impactTrackLink(incident.issue)}`,
-	);
+	for (const { label, health, verifiedRuns } of rows) {
+		if (health === "reachable") lines.push(`${label} was reachable.`);
+		if (health === "outage") lines.push(`${label} had a verified outage.`);
+		for (const { repository, runId, from, to } of verifiedRuns ?? []) {
+			lines.push({
+				text: `Provider activity for ${label} from ${utc(from)} to ${utc(to)}.`,
+				link: {
+					label: "GitHub Actions run",
+					url: `https://github.com/${repository}/actions/runs/${runId}`,
+				},
+			});
+		}
+	}
 	return { title: `Credential impact (${incident.issue})`, lines };
 }
 
@@ -131,19 +168,20 @@ export function alertEmail({
 	const name = clip(workspace, 60);
 	const counts = severityCounts(findings);
 	const listed = findings.slice(0, ALERT_LISTED);
+	const incident = findings.length === 1 ? findings[0]?.credentialImpact?.incident : undefined;
 	const sections: Section[] = [];
 	for (const severity of ["critical", "high"]) {
 		const lines = listed.filter((one) => one.severity === severity).map(describe);
 		if (lines.length > 0) sections.push({ title: nameOf(severity), lines });
 	}
 	for (const finding of listed) {
-		if (finding.credentialImpact) sections.push(impactSection(finding.credentialImpact));
+		if (finding.credentialImpact)
+			sections.push(impactSection(finding.credentialImpact, !!incident));
 	}
 	const more = findings.length - listed.length;
 	if (more > 0) {
 		sections.push({ title: `And ${plural(more, "more")}`, lines: ["Findings lists all of them."] });
 	}
-	const incident = findings.length === 1 ? findings[0]?.credentialImpact?.incident : undefined;
 	const headline = incident ? IMPACT_HEADLINE[incident.state] : "New serious findings";
 	const action = incident
 		? { label: "Open the Track incident", url: impactTrackLink(incident.issue) }

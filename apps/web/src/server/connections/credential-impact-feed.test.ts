@@ -152,6 +152,12 @@ describe("scanCredentialImpactDue", () => {
 
 	it("records monotonic revisions, queues active and material changes, and retains missing issues", async () => {
 		await setEnabled(true);
+		const verifiedRun = {
+			repository: "Example/build",
+			runId: "2",
+			from: "2026-12-04T12:00:00Z",
+			to: "2026-12-04T12:15:00Z",
+		};
 		const changed: CredentialImpactIncident = {
 			...incident,
 			revision: 3,
@@ -169,7 +175,13 @@ describe("scanCredentialImpactDue", () => {
 					...incident,
 					revision: 2,
 					observedAt: "2026-12-04T12:30:00Z",
-					impact: [...incident.impact].reverse(),
+					impact: [...incident.impact]
+						.reverse()
+						.map((row) =>
+							row.dependency === "different-credential"
+								? { ...row, verifiedRuns: [verifiedRun] }
+								: row,
+						),
 				}),
 			)
 			.mockResolvedValueOnce(source({ ...incident, state: "contained" }))
@@ -216,8 +228,19 @@ describe("scanCredentialImpactDue", () => {
 			notice_state: "quiet",
 			material_hash: first?.material_hash,
 		});
-		expect(quiet && JSON.parse(quiet.report_json)).toMatchObject({
+		expect(quiet && JSON.parse(quiet.report_json)).toEqual({
+			...incident,
+			revision: 2,
 			observedAt: "2026-12-04T12:30:00Z",
+			impact: [
+				{
+					component: "billing",
+					dependency: "different-credential",
+					health: "unknown",
+					verifiedRuns: [verifiedRun],
+				},
+				{ component: "mail", dependency: "unknown", health: "reachable" },
+			],
 		});
 
 		expect(await scanCredentialImpactDue({ db, settings }, start + 6 * hour)).toEqual({

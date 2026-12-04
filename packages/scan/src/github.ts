@@ -3,6 +3,9 @@ import { parseCredentialImpactProjection } from "./credential-impact";
 import { UpstreamError } from "./errors";
 import { apiBase, type FetchOptions, readJson, retryAfterSeconds, send } from "./http";
 import { type LockfileFormat, lockfileFormat } from "./lockfiles";
+import { NAME, OWNER, type RepositoryName } from "./repository-name";
+
+export { parseRepositoryName, type RepositoryName } from "./repository-name";
 
 // GitHub, read with a fine-grained token limited to the repositories someone chose, with
 // "Contents: Read" and nothing more. Guard reads the default branch's file list and its
@@ -13,25 +16,6 @@ const GITHUB_API = "https://api.github.com";
 export const MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
 const CREDENTIAL_IMPACT_PATH = "security/credential-impact.json";
 const MAX_CREDENTIAL_IMPACT_BYTES = 64 * 1024;
-
-export interface RepositoryName {
-	readonly owner: string;
-	readonly name: string;
-}
-
-const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
-const NAME = /^[A-Za-z0-9._-]{1,100}$/;
-
-/** "owner/name" or a github.com URL of a repository; null for anything else. */
-export function parseRepositoryName(input: string): RepositoryName | null {
-	let path = input.trim();
-	const url = /^https:\/\/github\.com\/(.+?)\/?$/.exec(path);
-	if (url?.[1]) path = url[1].replace(/\.git$/, "");
-	const [owner, name, ...rest] = path.split("/");
-	if (owner === undefined || name === undefined || rest.length > 0) return null;
-	if (!OWNER.test(owner) || !NAME.test(name) || name === "." || name === "..") return null;
-	return { owner, name };
-}
 
 function headers(token: string, accept = "application/vnd.github+json"): HeadersInit {
 	return {

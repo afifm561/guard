@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseRepositoryName } from "./repository-name";
 
 const utcTimestamp = z
 	.string()
@@ -22,32 +23,67 @@ function unique(values: string[]) {
 	return new Set(values).size === values.length;
 }
 
-const impactSchema = z.strictObject({
-	component: z
+const verifiedRunSchema = z.strictObject({
+	repository: z
 		.string()
-		.max(64)
-		.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-	dependency: z.enum(["confirmed", "different-credential", "unknown"]),
-	health: z.enum(["reachable", "outage", "unknown"]),
+		.max(140)
+		.refine((value) => {
+			const parsed = parseRepositoryName(value);
+			return parsed !== null && value === `${parsed.owner}/${parsed.name}`;
+		}),
+	runId: z.string().regex(/^[1-9][0-9]{0,19}$/),
+	from: utcTimestamp,
+	to: utcTimestamp,
 });
 
-const incidentSchema = z.strictObject({
-	issue: z.string().regex(/^SEC-[1-9][0-9]{0,5}$/),
-	revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
-	observedAt: utcTimestamp,
-	severity: z.enum(["high", "critical"]),
-	state: z.enum(["active-exposure", "contained", "resolved"]),
-	nextAction: z.enum([
-		"verify-consumers",
-		"verify-replacement",
-		"revoke-old-credential",
-		"review-activity",
-		"close",
-	]),
-	impact: boundedArray(impactSchema, 1, 12).refine((entries) =>
-		unique(entries.map(({ component }) => component)),
-	),
-});
+const impactSchema = z
+	.strictObject({
+		component: z
+			.string()
+			.max(64)
+			.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+		dependency: z.enum(["confirmed", "different-credential", "unknown"]),
+		health: z.enum(["reachable", "outage", "unknown"]),
+		verifiedRuns: boundedArray(verifiedRunSchema, 1, 3)
+			.refine((runs) =>
+				unique(runs.map(({ repository, runId }) => `${repository.toLowerCase()}/${runId}`)),
+			)
+			.optional(),
+	})
+	.refine(
+		(row) =>
+			!Object.hasOwn(row, "verifiedRuns") ||
+			(row.dependency === "different-credential" && row.verifiedRuns !== undefined),
+	);
+
+const incidentSchema = z
+	.strictObject({
+		issue: z.string().regex(/^SEC-[1-9][0-9]{0,5}$/),
+		revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+		observedAt: utcTimestamp,
+		severity: z.enum(["high", "critical"]),
+		state: z.enum(["active-exposure", "contained", "resolved"]),
+		nextAction: z.enum([
+			"verify-consumers",
+			"verify-replacement",
+			"revoke-old-credential",
+			"review-activity",
+			"close",
+		]),
+		impact: boundedArray(impactSchema, 1, 12).refine((entries) =>
+			unique(entries.map(({ component }) => component)),
+		),
+	})
+	.refine(({ observedAt, impact }) => {
+		const observedTime = Date.parse(observedAt);
+		return impact.every(
+			({ verifiedRuns }) =>
+				verifiedRuns?.every(({ from, to }) => {
+					const end = Date.parse(to);
+					return Date.parse(from) <= end && end <= observedTime;
+				}) ?? true,
+		);
+	});
 
 const projectionSchema = z.strictObject({
 	version: z.literal(1),

@@ -6,7 +6,7 @@ export type Message = Omit<Email, "to">;
 /** A titled list in an email: severities with counts, or findings with where they are. */
 export interface Section {
 	title: string;
-	lines: string[];
+	lines: (string | { text: string; link: { label: string; url: string } })[];
 }
 
 const PRODUCT = "Gateweave Guard";
@@ -125,7 +125,14 @@ export function compose({
 }): Message {
 	const link = action ? [`${action.label}: ${action.url}`] : [];
 	const listed = sections.map(({ title, lines }) =>
-		[title, ...lines.map((line) => `- ${line}`)].join("\n"),
+		[
+			title,
+			...lines.map((line) =>
+				typeof line === "string"
+					? `- ${line}`
+					: `- ${line.text} ${line.link.label}: ${line.link.url}`,
+			),
+		].join("\n"),
 	);
 	const footerText = footerLink ? `${footer}\n${footerLink.label}: ${footerLink.url}` : footer;
 	const text = [...body, ...listed, ...link, footerText, `— ${PRODUCT}`].join("\n\n");
@@ -140,7 +147,15 @@ export function compose({
 		.map(
 			({ title, lines }) =>
 				`<p style="margin:16px 0 4px;font-weight:600">${escapeHtml(title)}</p>
-<ul style="margin:0 0 16px;padding-left:20px">${lines.map((line) => `<li style="margin:0 0 6px">${escapeHtml(line)}</li>`).join("")}</ul>`,
+<ul style="margin:0 0 16px;padding-left:20px">${lines
+					.map((line) => {
+						const content =
+							typeof line === "string"
+								? escapeHtml(line)
+								: `${escapeHtml(line.text)} <a href="${escapeHtml(line.link.url)}">${escapeHtml(line.link.label)}</a>`;
+						return `<li style="margin:0 0 6px">${content}</li>`;
+					})
+					.join("")}</ul>`,
 		)
 		.join("");
 	const footerHtml = footerLink

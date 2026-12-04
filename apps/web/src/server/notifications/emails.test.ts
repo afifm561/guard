@@ -92,7 +92,14 @@ describe("credential impact alerts", () => {
 		unsubscribe: "https://guard.example/api/unsubscribe/x",
 	};
 
-	function credentialFinding() {
+	function credentialFinding(
+		impact: unknown = [
+			{ component: "mailbox-cli", dependency: "confirmed", health: "unknown" },
+			{ component: "deploy-job", dependency: "different-credential", health: "unknown" },
+			{ component: "storefront", dependency: "unknown", health: "reachable" },
+			{ component: privateComponent, dependency: "unknown", health: "unknown" },
+		],
+	) {
 		const projection = parseCredentialImpactProjection({
 			version: 1,
 			incidents: [
@@ -103,12 +110,7 @@ describe("credential impact alerts", () => {
 					severity: "critical",
 					state: "active-exposure",
 					nextAction: "verify-consumers",
-					impact: [
-						{ component: "mailbox-cli", dependency: "confirmed", health: "unknown" },
-						{ component: "deploy-job", dependency: "different-credential", health: "unknown" },
-						{ component: "storefront", dependency: "unknown", health: "reachable" },
-						{ component: privateComponent, dependency: "unknown", health: "unknown" },
-					],
+					impact,
 				},
 			],
 		});
@@ -132,16 +134,125 @@ describe("credential impact alerts", () => {
 		expect(email.subject).toBe("Acme: An exposed credential is still active");
 		expect(email.text).toContain("Evidence checked 2026-12-04 13:29:00 UTC.");
 		expect(email.text).toContain("Confirmed to use this credential: Mail & Reports CLI.");
-		expect(email.text).toContain("Verified to use a different credential: Site deployment.");
-		expect(email.text).toContain("Usage still being checked: Storefront, An unnamed service.");
+		expect(email.text).toContain(
+			"Different credential verified for checked activity: Site deployment.",
+		);
+		expect(email.text).toContain("Usage still being checked: Storefront, Unnamed service 1.");
 		expect(email.text).toContain("Storefront was reachable.");
+		expect(email.text).not.toContain("github.com");
 		expect(email.text).toContain("Identify every service that still uses the credential.");
 		expect(email.html).toContain("Mail &amp; Reports CLI");
-		expect(email.html).toContain('href="https://track.gateweave.com/gateweave/issue/SEC-58"');
+		const track = "https://track.gateweave.com/gateweave/issue/SEC-58";
+		expect(email.text.split(track)).toHaveLength(2);
+		expect(email.html.split(`href="${track}"`)).toHaveLength(2);
 		expect(email.html).toContain('href="https://guard.example/api/unsubscribe/x"');
 		for (const part of [email.subject, email.text, email.html]) {
 			for (const forbidden of [privateComponent, privateTitle, privateSubject]) {
 				expect(part).not.toContain(forbidden);
+			}
+		}
+	});
+
+	it("pairs each Actions link with its own service and audited UTC window", () => {
+		const withEvidence = credentialFinding([
+			{
+				component: "deploy-job",
+				dependency: "different-credential",
+				health: "unknown",
+				verifiedRuns: [
+					{
+						repository: "Example/site",
+						runId: "12345678901234567890",
+						from: "2026-12-03T23:59:00Z",
+						to: "2026-12-04T00:01:00.123Z",
+					},
+					{
+						repository: "Example/site",
+						runId: "3",
+						from: "2026-12-04T10:00:00Z",
+						to: "2026-12-04T11:00:00Z",
+					},
+				],
+			},
+			{
+				component: "mailbox-cli",
+				dependency: "different-credential",
+				health: "unknown",
+				verifiedRuns: [
+					{
+						repository: "Example/tools",
+						runId: "2",
+						from: "2026-12-04T13:28:00Z",
+						to: "2026-12-04T13:29:00Z",
+					},
+				],
+			},
+			{ component: "storefront", dependency: "different-credential", health: "unknown" },
+		]);
+		const email = alertEmail({ workspace: "Acme", findings: [withEvidence], links });
+		const evidence = [
+			[
+				"Site deployment",
+				"Site deployment",
+				"2026-12-03 23:59:00 UTC to 2026-12-04 00:01:00.123 UTC",
+				"site/actions/runs/12345678901234567890",
+			],
+			[
+				"Site deployment",
+				"Site deployment",
+				"2026-12-04 10:00:00 UTC to 2026-12-04 11:00:00 UTC",
+				"site/actions/runs/3",
+			],
+			[
+				"Mail & Reports CLI",
+				"Mail &amp; Reports CLI",
+				"2026-12-04 13:28:00 UTC to 2026-12-04 13:29:00 UTC",
+				"tools/actions/runs/2",
+			],
+		];
+		for (const [name, escapedName, window, path] of evidence) {
+			const url = `https://github.com/Example/${path}`;
+			expect(email.text).toContain(
+				`Provider activity for ${name} from ${window}. GitHub Actions run: ${url}\n`,
+			);
+			expect(email.html).toContain(
+				`Provider activity for ${escapedName} from ${window}. <a href="${url}">GitHub Actions run</a></li>`,
+			);
+		}
+		expect(email.html.match(/href="https:\/\/github\.com\//g)).toHaveLength(3);
+		for (const part of [email.text, email.html]) {
+			expect(part).not.toContain("Provider activity for Storefront");
+			expect(part).not.toMatch(/was reachable|verified outage/);
+		}
+	});
+
+	it("keeps unnamed and colliding labels distinct when the feed reorders rows", () => {
+		const impact = [
+			{ component: "private-z", dependency: "unknown", health: "outage" },
+			{ component: "private-a", dependency: "unknown", health: "reachable" },
+			{ component: "storefront", dependency: "unknown", health: "unknown" },
+			{ component: "mailbox-cli", dependency: "unknown", health: "reachable" },
+			{ component: "deploy-job", dependency: "unknown", health: "outage" },
+		];
+		for (const rows of [impact, [...impact].reverse()]) {
+			const report = credentialFinding(rows);
+			report.credentialImpact.componentLabels.set("storefront", "Unnamed service 1");
+			report.credentialImpact.componentLabels.set("mailbox-cli", "Shared   service");
+			report.credentialImpact.componentLabels.set("deploy-job", "Shared service");
+			const email = alertEmail({ workspace: "Acme", findings: [report], links });
+			for (const part of [email.text, email.html]) {
+				expect(part).toContain(
+					`Usage still being checked: ${
+						rows === impact
+							? "Unnamed service 3, Unnamed service 2, Unnamed service 1, Shared service (2), Shared service"
+							: "Shared service, Shared service (2), Unnamed service 1, Unnamed service 2, Unnamed service 3"
+					}.`,
+				);
+				expect(part).toContain("Unnamed service 2 was reachable.");
+				expect(part).toContain("Unnamed service 3 had a verified outage.");
+				expect(part).toContain("Shared service (2) was reachable.");
+				expect(part).toContain("Shared service had a verified outage.");
+				for (const { component } of rows) expect(part).not.toContain(component);
 			}
 		}
 	});
