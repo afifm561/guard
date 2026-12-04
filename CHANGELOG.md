@@ -51,10 +51,12 @@ outstanding password reset links — anyone holding one asks for a fresh link af
   ([#74](https://github.com/gateweavehq/guard/pull/74))
 - **Requests are refused when the session cannot be read,** rather than treated as signed out.
   ([#53](https://github.com/gateweavehq/guard/pull/53))
-- **Account links no longer carry secrets in addresses.** Password reset tokens and invitation ids
-  stay out of URLs, so they are not kept by browser history or server logs; a reset submission is
-  tied to the link the browser shows, invitation handoffs are kept apart, and reset identifiers
-  are hashed at rest. ([#58](https://github.com/gateweavehq/guard/pull/58),
+- **Account links are read in the browser and cleaned up there.** Guard uses browser-side
+  handoffs for new reset and invitation links and removes sensitive link values after reading
+  them, so they are not left behind in the browser or sent to servers; a reset submission is tied
+  to the link the browser shows, invitation handoffs are kept apart, and the server stores hashed
+  reset identifiers. Reset links issued before this update expire; existing invitations remain
+  usable until they expire. ([#58](https://github.com/gateweavehq/guard/pull/58),
   [#59](https://github.com/gateweavehq/guard/pull/59),
   [#68](https://github.com/gateweavehq/guard/pull/68),
   [#69](https://github.com/gateweavehq/guard/pull/69),
