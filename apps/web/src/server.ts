@@ -5,7 +5,7 @@ import { scanDue } from "./server/connections/scan";
 import { pruneExpired } from "./server/db/prune";
 import { mailer } from "./server/email";
 import { handleMcpRequest, isMcpRequest } from "./server/mcp";
-import { sendAlerts, sendDigests } from "./server/notifications/send";
+import { sendAlerts, sendDigests, sendIncidentAlerts } from "./server/notifications/send";
 import { resealSecrets } from "./server/reseal-secrets";
 import { newNonce, withSecurityHeaders } from "./server/security-headers";
 import { sweepConnect } from "./server/track/connect";
@@ -54,10 +54,11 @@ async function notify(scheduledTime: number) {
 		// Alerts go by the clock, not the schedule: a finding is told once it exists, and the
 		// scans above have only just written some.
 		const alerts = await sendAlerts(deps);
+		const incidents = await sendIncidentAlerts(deps);
 		const digests = await sendDigests(deps, scheduledTime);
 		// Counts only: who was told, and about what, is the workspace's own business.
-		if (alerts.sent > 0 || digests.sent > 0) {
-			console.log(`notifications: ${JSON.stringify({ alerts, digests })}`);
+		if (alerts.sent > 0 || incidents.sent > 0 || digests.sent > 0) {
+			console.log(`notifications: ${JSON.stringify({ alerts, incidents, digests })}`);
 		}
 	} catch (error) {
 		console.error(`notifications: ${error instanceof Error ? error.name : "failure"}`);

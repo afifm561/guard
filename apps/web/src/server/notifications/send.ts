@@ -2,7 +2,7 @@ import type { Database } from "../db";
 import type { Mailer } from "../email/mailer";
 import type { Message } from "../email/templates";
 import { toRole } from "../workspaces";
-import { alertEmail, digestEmail, type Told } from "./emails";
+import { alertEmail, digestEmail, incidentImpactEmail, type Told } from "./emails";
 import {
 	ALERT_EVERY_MS,
 	ALERT_STALE_MS,
@@ -179,6 +179,157 @@ export async function sendAlerts(
 		);
 	}
 	return { workspaces, sent };
+}
+
+interface IncidentRow {
+	organization_id: string;
+	incident_id: string;
+	version: string;
+	severity: string;
+	state: string;
+	happened: string;
+	affected_services: string;
+	different_credentials: string;
+	unresolved_exposure: string | null;
+	next_action: string;
+	observed_at: number;
+	evidence: string;
+	track_issue: string;
+}
+
+/** A delivery claim older than this may have died after some recipients accepted, so it is ambiguous. */
+const INCIDENT_DELIVERY_LEASE_MS = 10 * 60 * 1000;
+const INCIDENTS_PER_RUN = 50;
+
+function jsonArray<T>(text: string): T[] {
+	try {
+		const parsed = JSON.parse(text);
+		return Array.isArray(parsed) ? (parsed as T[]) : [];
+	} catch {
+		return [];
+	}
+}
+
+/** Sends one recipient an incident email and says whether the binding accepted it, never why not. */
+async function sendIncidentTo(
+	deps: NotifyDeps,
+	workspace: Workspace,
+	recipient: Recipient,
+	row: IncidentRow,
+): Promise<boolean> {
+	try {
+		const { links, headers } = await linksFor(deps, "alert", workspace, recipient.userId);
+		await deps.mailer?.send({
+			to: recipient.email,
+			...incidentImpactEmail({
+				workspace: workspace.name,
+				incident: {
+					incidentId: row.incident_id,
+					version: row.version,
+					severity: row.severity,
+					state: row.state,
+					happened: row.happened,
+					affectedServices: jsonArray<string>(row.affected_services),
+					differentCredentials: jsonArray<string>(row.different_credentials),
+					unresolvedExposure: row.unresolved_exposure,
+					nextAction: row.next_action,
+					observedAt: row.observed_at,
+					evidence: jsonArray<{ label: string; url: string }>(row.evidence),
+					trackIssue: row.track_issue,
+				},
+				links,
+			}),
+			...(headers && { headers }),
+		});
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Emails newly admitted high or critical incident material versions. Deduping is by workspace,
+ * incident and Ops's evidence version: a repeated projection or repeated/concurrent run claims
+ * the same row once. As with the finding alerts, a failed or partly failed delivery is settled
+ * rather than retried, because sending the same impact twice can be worse than pointing people at
+ * the workspace; a claim that dies before its outcome is written becomes ambiguous.
+ */
+export async function sendIncidentAlerts(
+	deps: NotifyDeps,
+	now = Date.now(),
+): Promise<{ incidents: number; sent: number }> {
+	const { db, mailer } = deps;
+	if (!mailer) return { incidents: 0, sent: 0 };
+	await db.$client
+		.prepare(
+			`UPDATE ops_incident_delivery SET outcome = 'ambiguous', finished_at = ?1
+			WHERE outcome = 'sending' AND claimed_at < ?2`,
+		)
+		.bind(now, now - INCIDENT_DELIVERY_LEASE_MS)
+		.run();
+	const { results } = await db.$client
+		.prepare(
+			`SELECT * FROM ops_incident i
+			WHERE i.severity IN ('critical', 'high') AND i.version_conflict_at IS NULL
+				AND NOT EXISTS (
+					SELECT 1 FROM ops_incident_delivery d
+					WHERE d.organization_id = i.organization_id AND d.incident_id = i.incident_id
+						AND d.version = i.version
+				)
+			ORDER BY i.organization_id, i.incident_id LIMIT ${INCIDENTS_PER_RUN}`,
+		)
+		.all<IncidentRow>();
+	let incidents = 0;
+	let sent = 0;
+	for (const row of results) {
+		const claim = await db.$client
+			.prepare(
+				`INSERT OR IGNORE INTO ops_incident_delivery
+				(organization_id, incident_id, version, outcome, recipients, accepted, failed, claimed_at)
+				VALUES (?1, ?2, ?3, 'sending', 0, 0, 0, ?4)`,
+			)
+			.bind(row.organization_id, row.incident_id, row.version, now)
+			.run();
+		if (claim.meta.changes === 0) continue;
+		const workspace = await workspaceOf(db, row.organization_id);
+		const recipients = workspace ? await recipientsOf(db, row.organization_id, "alert") : [];
+		let accepted = 0;
+		let failed = 0;
+		if (workspace) {
+			for (const recipient of recipients) {
+				if (await sendIncidentTo(deps, workspace, recipient, row)) accepted++;
+				else failed++;
+			}
+		}
+		const outcome =
+			recipients.length === 0
+				? "no_recipients"
+				: failed === 0
+					? "accepted"
+					: accepted === 0
+						? "failed"
+						: "ambiguous";
+		await db.$client
+			.prepare(
+				`UPDATE ops_incident_delivery SET outcome = ?4, recipients = ?5, accepted = ?6, failed = ?7,
+					finished_at = ?8
+				WHERE organization_id = ?1 AND incident_id = ?2 AND version = ?3`,
+			)
+			.bind(
+				row.organization_id,
+				row.incident_id,
+				row.version,
+				outcome,
+				recipients.length,
+				accepted,
+				failed,
+				now,
+			)
+			.run();
+		incidents++;
+		sent += accepted;
+	}
+	return { incidents, sent };
 }
 
 /** The week's numbers for one workspace. */

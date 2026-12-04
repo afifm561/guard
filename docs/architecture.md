@@ -126,6 +126,17 @@ Findings screens, and the schemas both agree on are in `apps/web/src/lib/connect
   deployment (10 an hour), a repository whose scan outruns an invocation's CPU or subrequest limits,
   or scans that must not wait for the hour. Each scan would then be a message, with retries and
   backoff for the failures that pass with time, and the claim in D1 would stay as it is.
+- **Ops incident projections are opt-in and source-bound.** A repository scan also reads
+  `.gateweave/ops-incidents/<incident>.json` only when the new optional `OPS_INCIDENT_REPOSITORY`
+  names exactly that repository and it is private. Each file is a minimized, versioned JSON
+  projection written elsewhere: fixed fields say what happened, verified affected services or
+  consumers, where a different credential was confirmed, unresolved exposure, the next action, an
+  observation time, evidence links and one Track issue. zod strips anything else, and the text
+  rules refuse addresses, host addresses, secret-looking assignments or tokens and links outside
+  Gateweave Track and Gateweave's Ops repository. Guard stores the projection by workspace and
+  incident, compares a canonical serialization so the same version cannot silently change its
+  facts, and never stores the file itself or raw provider output. Without the setting, or in any
+  other repository, these files are not read as incidents.
 - **The first scan runs when the token is connected,** in that request, so the page has something
   to show; if it fails, the connection stays and says what failed.
 - **An admin can replace a token** (`replace-token`): the new one is checked the same way, for the
@@ -282,7 +293,7 @@ functions with unit tests).
 
 ### Notifications
 
-Findings reach people three ways, and the first needs nothing set up.
+Findings reach people four ways, and the first needs nothing set up.
 
 - **A "New" badge.** The Findings item in the sidebar counts the open findings that were raised
   since this member last opened Findings, and each such row says "New". `finding.raised_at` is when
@@ -305,6 +316,18 @@ Findings reach people three ways, and the first needs nothing set up.
   digest still show it. Findings raised more than 7 days ago and never told (email was off) are
   dropped from alerts. It goes to owners and admins by default and to members only when they turn it
   on.
+- **A credential incident impact update.** After the scans, the same hourly run sends admitted
+  high or critical Ops incident projections (`sendIncidentAlerts`). The unit is workspace, incident
+  and material version: a repeated scan, delivery or concurrent run claims the same version once.
+  Unlike an old dependency finding, the first ingest is news even when the incident was already
+  known, because the email is the workspace's first verified impact update. The message says that
+  confirmed credential exposure is separate from service downtime, states only the projection's
+  validated facts, links to its evidence and one Track issue, and never includes a secret, raw log,
+  address or recipient address. Owners and admins receive it by default and members when they turn
+  alert email on. The delivery row records counts and `accepted`, `failed`, `ambiguous` or
+  `no_recipients`; members read those outcomes on Findings or at `/api/incidents/<workspace>`. A claim that dies
+  after some sends becomes `ambiguous` rather than being retried, because a second copy can be worse
+  than a missed one.
 - **A weekly summary.** The first hourly run on Monday from 08:00 UTC sends it, once per workspace
   per ISO week, so a missed 08:00 run is made up by the next hour's: `notification_log` is keyed by workspace, kind and week (`2026-W47`), and the row is claimed
   before anything is sent, so a retried or repeated run finds the week taken. It says what is open

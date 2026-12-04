@@ -151,3 +151,76 @@ export function digestEmail({
 		...footerFor(`You get this summary every Monday for ${name}.`, links),
 	});
 }
+
+/** The validated facts of one Ops incident material version that an impact email may carry. */
+export interface IncidentImpact {
+	incidentId: string;
+	version: string;
+	severity: string;
+	state: string;
+	happened: string;
+	affectedServices: string[];
+	differentCredentials: string[];
+	unresolvedExposure: string | null;
+	nextAction: string;
+	observedAt: number;
+	evidence: { label: string; url: string }[];
+	trackIssue: string;
+}
+
+const stateName = (state: string) =>
+	state === "confirmed" ? "confirmed" : state === "contained" ? "contained" : "resolved";
+
+/** One plain-language impact update for a confirmed credential incident. */
+export function incidentImpactEmail({
+	workspace,
+	incident,
+	links,
+}: {
+	workspace: string;
+	incident: IncidentImpact;
+	links: Links;
+}): Message {
+	const name = clip(workspace, 60);
+	const severity = nameOf(incident.severity).toLowerCase();
+	const state = stateName(incident.state);
+	const sections: Section[] = [];
+	if (incident.affectedServices.length > 0) {
+		sections.push({
+			title: "Verified affected services or consumers",
+			lines: incident.affectedServices.map((line) => clip(line, 160)),
+		});
+	}
+	if (incident.differentCredentials.length > 0) {
+		sections.push({
+			title: "Where a different credential was confirmed",
+			lines: incident.differentCredentials.map((line) => clip(line, 160)),
+		});
+	}
+	if (incident.evidence.length > 0) {
+		sections.push({
+			title: "Evidence",
+			lines: incident.evidence.map(({ label, url }) => `${clip(label, 100)}: ${url}`),
+		});
+	}
+	const observed = new Date(incident.observedAt).toISOString();
+	return compose({
+		subject: `${name}: ${incident.incidentId} credential incident update (${severity}, ${state})`,
+		heading: `${incident.incidentId}: credential incident update`,
+		body: [
+			clip(incident.happened, 500),
+			`This is a ${severity} credential incident and its current state is ${state}. A confirmed credential exposure is separate from service downtime: this does not by itself say that a dependent service is down.`,
+			incident.unresolvedExposure
+				? `Unresolved exposure: ${clip(incident.unresolvedExposure, 400)}`
+				: "Unresolved exposure: none is recorded in this verified update.",
+			`Next action: ${clip(incident.nextAction, 280)}`,
+			`Observed at ${observed}. Material version ${clip(incident.version, 80)}.`,
+		],
+		sections,
+		action: { label: `Open ${incident.incidentId} in Track`, url: incident.trackIssue },
+		...footerFor(
+			`You get this because serious security impact updates are sent to you in ${name}.`,
+			links,
+		),
+	});
+}

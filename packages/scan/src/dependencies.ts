@@ -3,13 +3,21 @@ import {
 	branchHead,
 	getRepository,
 	type LockfileEntry,
-	listLockfiles,
+	listFiles,
+	MAX_LOCKFILE_BYTES,
 	type Repository,
 	type RepositoryName,
 	readBlob,
 } from "./github";
 import type { FetchOptions } from "./http";
-import { type InstalledPackage, parseLockfile } from "./lockfiles";
+import { type InstalledPackage, lockfileFormat, parseLockfile } from "./lockfiles";
+import {
+	MAX_OPS_INCIDENT_BYTES,
+	MAX_OPS_INCIDENT_FILES,
+	type OpsIncident,
+	opsIncidentFileId,
+	parseOpsIncident,
+} from "./ops-incidents";
 import { findVulnerablePackages, type VulnerablePackage } from "./osv";
 
 export type LockfileScan =
@@ -25,6 +33,10 @@ export type LockfileScan =
 			readonly unreadable: string;
 	  };
 
+export type OpsIncidentScan =
+	| { readonly path: string; readonly incident: OpsIncident; readonly material: string }
+	| { readonly path: string; readonly unreadable: string };
+
 export interface RepositoryScan {
 	readonly repository: Repository;
 	/** The commit of the default branch that was read. */
@@ -32,6 +44,10 @@ export interface RepositoryScan {
 	readonly lockfiles: readonly LockfileScan[];
 	/** Lockfiles skipped for their size. */
 	readonly tooLarge: readonly string[];
+	/** Validated Ops impact projections in `.gateweave/ops-incidents/`, or why one was not read. */
+	readonly incidents: readonly OpsIncidentScan[];
+	/** Incident projections skipped because there were more than the bounded number. */
+	readonly incidentsSkipped: readonly string[];
 	/** GitHub listed only part of the repository's files. */
 	readonly truncated: boolean;
 }
@@ -48,14 +64,21 @@ export async function scanRepository(
 ): Promise<RepositoryScan> {
 	const repository = await getRepository(name, token, options);
 	const commit = await branchHead(repository, repository.defaultBranch, token, options);
-	const list = await listLockfiles(repository, commit, token, options);
+	const list = await listFiles(repository, commit, token, options);
+	const lockfileEntries = list.files.flatMap((file) => {
+		const format = lockfileFormat(file.path);
+		return format === null ? [] : [{ ...file, format }];
+	});
+	const incidentEntries = list.files.filter(
+		(file) => opsIncidentFileId(file.path) !== null && file.size <= MAX_OPS_INCIDENT_BYTES,
+	);
 
 	const parsed: {
 		entry: LockfileEntry;
 		packages?: readonly InstalledPackage[];
 		unreadable?: string;
 	}[] = [];
-	for (const entry of list.lockfiles) {
+	for (const entry of lockfileEntries.filter((file) => file.size <= MAX_LOCKFILE_BYTES)) {
 		const text = await readBlob(repository, entry.sha, token, options);
 		try {
 			parsed.push({ entry, packages: parseLockfile(entry.path, text).packages });
@@ -90,7 +113,23 @@ export async function scanRepository(
 		repository,
 		commit,
 		lockfiles,
-		tooLarge: list.tooLarge.map((entry) => entry.path),
+		tooLarge: lockfileEntries
+			.filter((entry) => entry.size > MAX_LOCKFILE_BYTES)
+			.map((entry) => entry.path),
+		incidents: await Promise.all(
+			incidentEntries
+				.slice(0, MAX_OPS_INCIDENT_FILES)
+				.map(async (entry): Promise<OpsIncidentScan> => {
+					const parsed = parseOpsIncident(
+						entry.path,
+						await readBlob(repository, entry.sha, token, options, MAX_OPS_INCIDENT_BYTES),
+					);
+					return "incident" in parsed
+						? { path: entry.path, incident: parsed.incident, material: parsed.material }
+						: { path: entry.path, unreadable: parsed.error };
+				}),
+		),
+		incidentsSkipped: incidentEntries.slice(MAX_OPS_INCIDENT_FILES).map((entry) => entry.path),
 		truncated: list.truncated,
 	};
 }

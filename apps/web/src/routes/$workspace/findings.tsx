@@ -30,6 +30,7 @@ import {
 	STATUSES,
 } from "#/lib/connections";
 import { formatDateTime, formatRelative } from "#/lib/dates";
+import { getIncidents, type IncidentView } from "#/lib/incidents";
 import { FINDINGS_SEEN_EVENT, isNewSince } from "#/lib/new-findings";
 import { formatNumber } from "#/lib/numbers";
 import { useDocumentTitle } from "#/lib/title";
@@ -96,6 +97,23 @@ const TEXT = {
 	resolvedNote: "No longer seen by Guard.",
 	new: "New",
 	newHint: "Raised since you last opened Findings",
+	incidents: "Credential incidents",
+	incidentDelivery: {
+		sending: "Delivery is in progress.",
+		accepted: "Impact update delivered.",
+		failed: "Impact update could not be delivered.",
+		ambiguous: "Delivery outcome is ambiguous; it is not retried automatically.",
+		no_recipients: "No one in this workspace is subscribed to serious security impact updates.",
+	},
+	incidentRecipients: (accepted: string, recipients: string) =>
+		`${accepted} of ${recipients} recipients accepted`,
+	incidentConflict:
+		"Changed facts were seen under this same version, so this evidence is conflicted.",
+	observedAt: (when: string) => `Observed ${when}`,
+	nextAction: (action: string) => `Next action: ${action}`,
+	differentCredential: "Where a different credential was confirmed",
+	unresolvedExposure: (exposure: string) => `Unresolved exposure: ${exposure}`,
+	evidence: "Evidence",
 	fileInTrack: "File in Track",
 	filing: "Filing in Track…",
 	openInTrack: (key: string) => `Open ${key} in Track`,
@@ -117,9 +135,12 @@ export const Route = createFileRoute("/$workspace/findings")({
 	validateSearch: FindingFilters,
 	loaderDeps: ({ search }) => ({ filters: search }),
 	loader: async ({ params, deps }) => {
-		const page = await getFindings({ data: { slug: params.workspace, filters: deps.filters } });
+		const [page, incidents] = await Promise.all([
+			getFindings({ data: { slug: params.workspace, filters: deps.filters } }),
+			getIncidents({ data: params.workspace }),
+		]);
 		if (!page) throw notFound();
-		return page;
+		return { ...page, incidents: incidents ?? [] };
 	},
 	component: FindingsPage,
 	notFoundComponent: () => <Notice title={TEXT.missing}>{TEXT.missingHint}</Notice>,
@@ -279,7 +300,101 @@ function FindingsPage() {
 					)}
 				</>
 			)}
+			<IncidentSection incidents={page.incidents} />
 		</div>
+	);
+}
+
+function IncidentSection({ incidents }: { incidents: IncidentView[] }) {
+	if (incidents.length === 0) return null;
+	return (
+		<section className="space-y-3" aria-labelledby="incidents-heading">
+			<h2 id="incidents-heading" className="text-lg font-semibold tracking-tight">
+				{TEXT.incidents}
+			</h2>
+			<ul className="divide-y rounded-lg border">
+				{incidents.map((incident) => {
+					const delivery = incident.delivery;
+					const outcome = delivery
+						? TEXT.incidentDelivery[delivery.outcome as keyof typeof TEXT.incidentDelivery]
+						: null;
+					return (
+						<li key={incident.incidentId} className="space-y-3 p-4">
+							<div className="flex flex-wrap items-center gap-2">
+								<span
+									className={cn(
+										"rounded px-1.5 py-0.5 text-xs font-medium",
+										SEVERITY_STYLE[incident.severity as FindingSeverity],
+									)}
+								>
+									{TEXT.severities[incident.severity as FindingSeverity]}
+								</span>
+								<p className="wrap-anywhere font-medium">{incident.incidentId}</p>
+								<a
+									href={incident.trackIssue}
+									target="_blank"
+									rel="noreferrer noopener"
+									className="text-sm underline underline-offset-2"
+								>
+									{TEXT.openInTrackNoKey}
+								</a>
+							</div>
+							<p className="wrap-anywhere text-sm">{incident.happened}</p>
+							{incident.affectedServices.length > 0 && (
+								<ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+									{incident.affectedServices.map((service) => (
+										<li key={service}>{service}</li>
+									))}
+								</ul>
+							)}
+							{incident.differentCredentials.length > 0 && (
+								<div className="space-y-1">
+									<p className="text-sm font-medium">{TEXT.differentCredential}</p>
+									<ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+										{incident.differentCredentials.map((place) => (
+											<li key={place}>{place}</li>
+										))}
+									</ul>
+								</div>
+							)}
+							{incident.unresolvedExposure && (
+								<p className="wrap-anywhere text-sm">
+									{TEXT.unresolvedExposure(incident.unresolvedExposure)}
+								</p>
+							)}
+							<p className="wrap-anywhere text-sm">{TEXT.nextAction(incident.nextAction)}</p>
+							{incident.evidence.length > 0 && (
+								<p className="text-sm text-muted-foreground">
+									{TEXT.evidence}:{" "}
+									{incident.evidence.map((item, index) => (
+										<span key={item.url}>
+											{index > 0 && " · "}
+											<a
+												href={item.url}
+												target="_blank"
+												rel="noreferrer noopener"
+												className="underline underline-offset-2"
+											>
+												{item.label}
+											</a>
+										</span>
+									))}
+								</p>
+							)}
+							{incident.versionConflict && (
+								<p className="text-sm text-destructive">{TEXT.incidentConflict}</p>
+							)}
+							<p className="text-xs text-muted-foreground">
+								{TEXT.observedAt(formatDateTime(incident.observedAt))}
+								{outcome && delivery
+									? ` · ${outcome} ${TEXT.incidentRecipients(formatNumber(delivery.accepted ?? 0), formatNumber(delivery.recipients ?? 0))}`
+									: ""}
+							</p>
+						</li>
+					);
+				})}
+			</ul>
+		</section>
 	);
 }
 

@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
 	check,
+	foreignKey,
 	index,
 	integer,
 	primaryKey,
@@ -416,6 +417,84 @@ export const notificationLog = sqliteTable(
 	(table) => [
 		primaryKey({ columns: [table.organizationId, table.kind, table.period] }),
 		check("notification_log_kind", sql`${table.kind} IN ('alert', 'digest')`),
+	],
+);
+
+/**
+ * One minimized credential-incident projection read from the authorized Ops repository. The
+ * incident's workspace is the row's workspace, not anything in the file; the file's facts are the
+ * validated strings in `material`, never the raw payload. `version` is Ops's evidence revision:
+ * the same version with different facts is a conflict and is never notified as a change.
+ */
+export const opsIncident = sqliteTable(
+	"ops_incident",
+	{
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		incidentId: text("incident_id").notNull(),
+		connectionId: text("connection_id")
+			.notNull()
+			.references(() => connection.id, { onDelete: "cascade" }),
+		version: text("version").notNull(),
+		severity: text("severity", { enum: SEVERITIES }).notNull(),
+		state: text("state").notNull(),
+		happened: text("happened").notNull(),
+		affectedServices: text("affected_services").notNull(),
+		differentCredentials: text("different_credentials").notNull(),
+		unresolvedExposure: text("unresolved_exposure"),
+		nextAction: text("next_action").notNull(),
+		observedAt: integer("observed_at", { mode: "timestamp_ms" }).notNull(),
+		evidence: text("evidence").notNull(),
+		trackIssue: text("track_issue").notNull(),
+		material: text("material").notNull(),
+		versionConflictAt: integer("version_conflict_at", { mode: "timestamp_ms" }),
+		firstSeenAt: integer("first_seen_at", { mode: "timestamp_ms" }).notNull(),
+		lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }).notNull(),
+	},
+	(table) => [
+		primaryKey({ columns: [table.organizationId, table.incidentId] }),
+		index("ops_incident_connection_idx").on(table.connectionId),
+		check(
+			"ops_incident_severity",
+			sql`${table.severity} IN ('critical', 'high', 'moderate', 'low', 'unknown')`,
+		),
+		check("ops_incident_state", sql`${table.state} IN ('confirmed', 'contained', 'resolved')`),
+	],
+);
+
+/**
+ * One impact email for one incident material version. `sending` is the atomic claim; a row still
+ * sending after the delivery lease is shown as ambiguous rather than retried, as with findings:
+ * a repeated impact email is worse than one a person asks about. `no_recipients` means the
+ * version was settled without a delivery because nobody eligible had incident alerts on.
+ */
+export const opsIncidentDelivery = sqliteTable(
+	"ops_incident_delivery",
+	{
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		incidentId: text("incident_id").notNull(),
+		version: text("version").notNull(),
+		outcome: text("outcome").notNull(),
+		recipients: integer("recipients").notNull().default(0),
+		accepted: integer("accepted").notNull().default(0),
+		failed: integer("failed").notNull().default(0),
+		claimedAt: integer("claimed_at", { mode: "timestamp_ms" }).notNull(),
+		finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.organizationId, table.incidentId, table.version] }),
+		foreignKey({
+			columns: [table.organizationId, table.incidentId],
+			foreignColumns: [opsIncident.organizationId, opsIncident.incidentId],
+			name: "ops_incident_delivery_incident_fk",
+		}).onDelete("cascade"),
+		check(
+			"ops_incident_delivery_outcome",
+			sql`${table.outcome} IN ('sending', 'accepted', 'failed', 'ambiguous', 'no_recipients')`,
+		),
 	],
 );
 

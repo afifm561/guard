@@ -121,27 +121,28 @@ pnpm wrangler secret put BETTER_AUTH_URL
 Keep tokens, keys and email addresses as secrets. Plain variables stay through a deploy too,
 because `wrangler.jsonc` sets `keep_vars`.
 
-| Name                          | What it does                                                                                                       |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `BETTER_AUTH_SECRET`          | Signs sessions. Required.                                                                                          |
-| `BETTER_AUTH_URL`             | The address people use, such as `https://guard.example.com`. Inferred when unset, and then MCP is off.             |
-| `GITHUB_CLIENT_ID`            | Turns on "Sign in with GitHub", with `GITHUB_CLIENT_SECRET`.                                                       |
-| `GITHUB_CLIENT_SECRET`        | The client secret of the same GitHub OAuth app.                                                                    |
-| `OIDC_ISSUER`                 | Turns on an OpenID Connect provider, with the two below. See [below](#sign-in-through-an-openid-connect-provider). |
-| `OIDC_CLIENT_ID`              | This deployment's client ID at the provider.                                                                       |
-| `OIDC_CLIENT_SECRET`          | Its client secret there.                                                                                           |
-| `OIDC_PROVIDER_NAME`          | What the sign-in button calls it. Unset: "single sign-on".                                                         |
-| `EMAIL_FROM`                  | Turns on email (invitations, password reset, alerts), such as `Gateweave Guard <guard@example.com>`.               |
-| `LEGAL_NOTICE_URL`            | The address of your legal notice. See [below](#your-legal-pages).                                                  |
-| `PRIVACY_POLICY_URL`          | The address of your privacy policy.                                                                                |
-| `TERMS_URL`                   | The address of your terms.                                                                                         |
-| `DURABLE_OBJECT_JURISDICTION` | Keeps the Durable Objects in `eu`, `us`, `fedramp` or `fedramp-high`. Unset: no jurisdiction.                      |
-| `SIGN_UP_REQUEST_URL`         | An https address that "Ask for access" leads to once the owner closes sign-up. Unset: no link.                     |
-| `SECRETS_KEY`                 | Seals the tokens of connections. Without it nothing can be connected. See [below](#connections-and-secrets_key).   |
-| `SECRETS_KEY_PREVIOUS`        | The key before, while `SECRETS_KEY` is being changed. Only opens what it sealed.                                   |
-| `CLOUDFLARE_API_URL`          | For tests and mirrors: where Cloudflare's API is reached. Unset: `https://api.cloudflare.com/client/v4`.           |
-| `GITHUB_API_URL`              | For tests and mirrors: where GitHub's API is reached. Unset: `https://api.github.com`.                             |
-| `OSV_API_URL`                 | For tests and mirrors: where OSV is reached. Unset: `https://api.osv.dev/v1`.                                      |
+| Name                          | What it does                                                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `BETTER_AUTH_SECRET`          | Signs sessions. Required.                                                                                                |
+| `BETTER_AUTH_URL`             | The address people use, such as `https://guard.example.com`. Inferred when unset, and then MCP is off.                   |
+| `GITHUB_CLIENT_ID`            | Turns on "Sign in with GitHub", with `GITHUB_CLIENT_SECRET`.                                                             |
+| `GITHUB_CLIENT_SECRET`        | The client secret of the same GitHub OAuth app.                                                                          |
+| `OIDC_ISSUER`                 | Turns on an OpenID Connect provider, with the two below. See [below](#sign-in-through-an-openid-connect-provider).       |
+| `OIDC_CLIENT_ID`              | This deployment's client ID at the provider.                                                                             |
+| `OIDC_CLIENT_SECRET`          | Its client secret there.                                                                                                 |
+| `OIDC_PROVIDER_NAME`          | What the sign-in button calls it. Unset: "single sign-on".                                                               |
+| `EMAIL_FROM`                  | Turns on email (invitations, password reset, alerts), such as `Gateweave Guard <guard@example.com>`.                     |
+| `LEGAL_NOTICE_URL`            | The address of your legal notice. See [below](#your-legal-pages).                                                        |
+| `PRIVACY_POLICY_URL`          | The address of your privacy policy.                                                                                      |
+| `TERMS_URL`                   | The address of your terms.                                                                                               |
+| `DURABLE_OBJECT_JURISDICTION` | Keeps the Durable Objects in `eu`, `us`, `fedramp` or `fedramp-high`. Unset: no jurisdiction.                            |
+| `SIGN_UP_REQUEST_URL`         | An https address that "Ask for access" leads to once the owner closes sign-up. Unset: no link.                           |
+| `OPS_INCIDENT_REPOSITORY`     | The one private `owner/name` repository whose reviewed `.gateweave/ops-incidents/` projections Guard admits. Unset: off. |
+| `SECRETS_KEY`                 | Seals the tokens of connections. Without it nothing can be connected. See [below](#connections-and-secrets_key).         |
+| `SECRETS_KEY_PREVIOUS`        | The key before, while `SECRETS_KEY` is being changed. Only opens what it sealed.                                         |
+| `CLOUDFLARE_API_URL`          | For tests and mirrors: where Cloudflare's API is reached. Unset: `https://api.cloudflare.com/client/v4`.                 |
+| `GITHUB_API_URL`              | For tests and mirrors: where GitHub's API is reached. Unset: `https://api.github.com`.                                   |
+| `OSV_API_URL`                 | For tests and mirrors: where OSV is reached. Unset: `https://api.osv.dev/v1`.                                            |
 
 ### Connect an AI assistant
 

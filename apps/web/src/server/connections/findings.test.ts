@@ -87,6 +87,8 @@ describe("dependencyFindings", () => {
 			commit: "c".repeat(40),
 			lockfiles,
 			tooLarge: [],
+			incidents: [],
+			incidentsSkipped: [],
 			truncated: false,
 			...extra,
 		}) satisfies RepositoryScan;

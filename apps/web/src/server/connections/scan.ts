@@ -1,6 +1,7 @@
 import {
 	type FetchOptions,
 	listInsights,
+	type OpsIncidentScan,
 	parseRepositoryName,
 	scanRepository,
 	UpstreamError,
@@ -23,6 +24,8 @@ export interface ScanSettings extends SecretsKeySettings {
 	CLOUDFLARE_API_URL?: string | undefined;
 	GITHUB_API_URL?: string | undefined;
 	OSV_API_URL?: string | undefined;
+	/** The one private repository whose Ops incident projections Guard may read, as owner/name. */
+	OPS_INCIDENT_REPOSITORY?: string | undefined;
 }
 
 export interface ScanDeps {
@@ -119,6 +122,8 @@ interface Seen {
 	traffic: TrafficRead | null;
 	/** What the protection read did, for a Cloudflare connection. */
 	protection: ProtectionRead | null;
+	/** Validated or refused Ops incident projections in a GitHub scan. Empty unless authorized. */
+	incidents: readonly OpsIncidentScan[];
 }
 
 /** Reads what the connection can see, and returns what is wrong there now. */
@@ -156,12 +161,26 @@ async function read(
 			console.error(`scan: protection ${error instanceof Error ? error.name : "failure"}`);
 			protection = unstoredProtection();
 		}
-		return { findings, unjudged: [], partial: false, held: [], traffic, protection };
+		return { findings, unjudged: [], partial: false, held: [], traffic, protection, incidents: [] };
 	}
 	const name = parseRepositoryName(connection.target);
 	if (!name) throw new UpstreamError("github", "not_found", "That is not a repository name");
-	const scanned = await dependencyFindings(await scanRepository(name, token, options));
-	return { ...scanned, held: [], traffic: null, protection: null };
+	const repositoryScan = await scanRepository(name, token, options);
+	const scanned = await dependencyFindings(repositoryScan);
+	// Incident projections are read only from the deployment's one authorized private Ops
+	// repository. Connecting any other GitHub repository keeps its dependency scan only.
+	const configured = deps.settings.OPS_INCIDENT_REPOSITORY?.trim().toLowerCase();
+	const authorized =
+		configured !== undefined &&
+		configured === connection.target.toLowerCase() &&
+		repositoryScan.repository.private;
+	return {
+		...scanned,
+		held: [],
+		traffic: null,
+		protection: null,
+		incidents: authorized ? repositoryScan.incidents : [],
+	};
 }
 
 /** The failure to record for something that went wrong. Never carries a message: tokens are near. */
@@ -381,6 +400,108 @@ async function withProtection(db: Database, seen: Seen): Promise<Seen> {
 	return { ...seen, protection };
 }
 
+/**
+ * Writes the validated incident projections into the scan's one batch. A file that does not
+ * validate is simply not admitted. A changed file carrying an unchanged version is kept as a
+ * conflict and does not replace the facts already admitted: Ops must give changed evidence a new
+ * version before it can notify anyone.
+ */
+async function incidentWrites(
+	db: Database,
+	connection: Claimed,
+	incidents: readonly OpsIncidentScan[],
+	now: number,
+) {
+	const valid = incidents.flatMap((found) =>
+		"incident" in found ? [{ incident: found.incident, material: found.material }] : [],
+	);
+	if (valid.length === 0) return [];
+	const { results: existing } = await db.$client
+		.prepare(
+			`SELECT incident_id, version, material FROM ops_incident
+			WHERE organization_id = ?1 AND incident_id IN (SELECT value FROM json_each(?2))`,
+		)
+		.bind(
+			connection.organization_id,
+			JSON.stringify(valid.map(({ incident }) => incident.incident)),
+		)
+		.all<{ incident_id: string; version: string; material: string }>();
+	const known = new Map(existing.map((row) => [row.incident_id, row]));
+	const statements = [];
+	for (const { incident, material } of valid) {
+		const values = [
+			connection.organization_id,
+			incident.incident,
+			connection.id,
+			incident.version,
+			incident.severity,
+			incident.state,
+			incident.happened,
+			JSON.stringify(incident.affectedServices),
+			JSON.stringify(incident.differentCredentials),
+			incident.unresolvedExposure,
+			incident.nextAction,
+			Date.parse(incident.observedAt),
+			JSON.stringify(incident.evidence),
+			incident.trackIssue,
+			material,
+			now,
+		] as const;
+		const before = known.get(incident.incident);
+		if (!before) {
+			statements.push(
+				db.$client
+					.prepare(
+						`INSERT INTO ops_incident (organization_id, incident_id, connection_id, version, severity,
+							state, happened, affected_services, different_credentials, unresolved_exposure,
+							next_action, observed_at, evidence, track_issue, material, version_conflict_at,
+							first_seen_at, last_seen_at)
+						VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, NULL, ?16, ?16)`,
+					)
+					.bind(...values),
+			);
+			continue;
+		}
+		if (before.version === incident.version && before.material !== material) {
+			statements.push(
+				db.$client
+					.prepare(
+						`UPDATE ops_incident SET connection_id = ?3, last_seen_at = ?16, version_conflict_at = ?16
+						WHERE organization_id = ?1 AND incident_id = ?2`,
+					)
+					.bind(...values),
+			);
+			continue;
+		}
+		if (before.version === incident.version) {
+			// The canonical facts are unchanged. Keep any conflict already recorded for this version:
+			// seeing one side of contradictory evidence again does not make the contradiction go away.
+			statements.push(
+				db.$client
+					.prepare(
+						`UPDATE ops_incident SET connection_id = ?3, last_seen_at = ?16
+						WHERE organization_id = ?1 AND incident_id = ?2`,
+					)
+					.bind(...values),
+			);
+			continue;
+		}
+		// A new evidence version replaces the projection and starts without a conflict of its own.
+		statements.push(
+			db.$client
+				.prepare(
+					`UPDATE ops_incident SET connection_id = ?3, version = ?4, severity = ?5, state = ?6,
+						happened = ?7, affected_services = ?8, different_credentials = ?9,
+						unresolved_exposure = ?10, next_action = ?11, observed_at = ?12, evidence = ?13,
+						track_issue = ?14, material = ?15, version_conflict_at = NULL, last_seen_at = ?16
+					WHERE organization_id = ?1 AND incident_id = ?2`,
+				)
+				.bind(...values),
+		);
+	}
+	return statements;
+}
+
 async function apply(
 	db: Database,
 	connection: Claimed,
@@ -440,6 +561,7 @@ async function apply(
 		`UPDATE finding SET resolved_at = ?1
 		WHERE connection_id = ?2 AND resolved_at IS NULL AND id IN (SELECT value FROM json_each(?3))`,
 	);
+	const incidents = await incidentWrites(db, connection, seen.incidents, finished);
 	await db.$client.batch([
 		...chunks(seen.findings, FINDINGS_PER_STATEMENT).map((chunk) =>
 			upsert.bind(
@@ -466,6 +588,7 @@ async function apply(
 			gone.map((row) => row.id),
 			IDS_PER_STATEMENT,
 		).map((ids) => resolve.bind(finished, connection.id, JSON.stringify(ids))),
+		...incidents,
 		db.$client
 			.prepare(
 				`UPDATE connection SET last_scan_at = ?1, last_scan_outcome = 'ok', next_scan_at = ?2,

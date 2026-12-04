@@ -55,13 +55,19 @@ export default {
 const OUTBOX = `
 import { WorkerEntrypoint } from "cloudflare:workers";
 const sent = [];
+let failures = 0;
 export default class Outbox extends WorkerEntrypoint {
 	async send(message) {
+		if (failures > 0) {
+			failures--;
+			throw new Error("The test outbox was asked to fail");
+		}
 		const messageId = "<" + crypto.randomUUID() + "@outbox.test>";
 		sent.push({ ...message, messageId });
 		return { messageId };
 	}
-	async fetch() {
+	async fetch(request) {
+		if (request.method === "POST") failures = Number(await request.text()) || 0;
 		return Response.json(sent);
 	}
 }
@@ -337,6 +343,10 @@ export async function startGuard(
 		async emails(): Promise<SentEmail[]> {
 			const response = await mf.dispatchFetch("http://outbox.test/");
 			return (await response.json()) as SentEmail[];
+		},
+		/** Make the next `count` email sends fail, as a provider outage would. */
+		async failEmails(count: number) {
+			await mf.dispatchFetch("http://outbox.test/", { method: "POST", body: String(count) });
 		},
 		/** The D1 database, for setting up state the app has no endpoint for. */
 		db,

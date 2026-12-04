@@ -37,6 +37,10 @@ BETTER_AUTH_SECRET=
 # https address). No link when unset.
 # SIGN_UP_REQUEST_URL=
 
+# The one private repository whose .gateweave/ops-incidents projections Guard admits. Unset: off.
+# OPS_INCIDENT_REPOSITORY=owner/repository
+
+
 # Optional: seals the tokens of Cloudflare accounts and GitHub repositories that workspaces connect,
 # which can't be connected without it. 32 random bytes, base64: openssl rand -base64 32.
 # `pnpm dev:setup` fills one in.

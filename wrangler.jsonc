@@ -46,7 +46,7 @@
 	// Optional: SECRETS_KEY (without it nothing can be connected), SECRETS_KEY_PREVIOUS,
 	// GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET,
 	// OIDC_PROVIDER_NAME, BETTER_AUTH_URL, EMAIL_FROM, the legal page addresses,
-	// DURABLE_OBJECT_JURISDICTION, SIGN_UP_REQUEST_URL, and CLOUDFLARE_API_URL, GITHUB_API_URL and
+	// DURABLE_OBJECT_JURISDICTION, SIGN_UP_REQUEST_URL, OPS_INCIDENT_REPOSITORY, and CLOUDFLARE_API_URL, GITHUB_API_URL and
 	// OSV_API_URL for tests and mirrors (see apps/web/src/server/env.d.ts).
 	"secrets": { "required": ["BETTER_AUTH_SECRET"] },
 	// The top level is what self-hosters deploy. Gateweave Cloud deploys the environments below:
@@ -99,7 +99,12 @@
 			"durable_objects": {
 				"bindings": [{ "name": "RATE_LIMITER", "class_name": "RateLimiter" }]
 			},
-			"vars": { "DURABLE_OBJECT_JURISDICTION": "eu" },
+			"vars": {
+				"DURABLE_OBJECT_JURISDICTION": "eu",
+				// Staging is the only place incident projections are admitted before the approved
+				// recipient rehearsal. Production has no OPS_INCIDENT_REPOSITORY here yet.
+				"OPS_INCIDENT_REPOSITORY": "gateweavehq/ops"
+			},
 			"send_email": [{ "name": "EMAIL" }],
 			"secrets": { "required": ["BETTER_AUTH_SECRET"] }
 		}

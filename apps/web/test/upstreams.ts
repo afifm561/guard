@@ -105,6 +105,7 @@ interface FakeRepository {
 	contents: boolean;
 	/** path to text */
 	lockfiles: Record<string, string>;
+	private?: boolean;
 	status?: number;
 }
 
@@ -408,7 +409,7 @@ export function startUpstreams() {
 				name: match[2],
 				owner: { login: match[1] },
 				default_branch: repository.branch,
-				private: true,
+				private: repository.private !== false,
 			});
 		}
 		if (!repository.contents) return new Response(null, { status: 403 });
@@ -537,13 +538,21 @@ export function startUpstreams() {
 			return zone;
 		},
 		/** A repository, as `owner/name`, that accepts this token. */
-		addRepository(name: string, token: string, id: number, lockfiles: Record<string, string> = {}) {
+		addRepository(
+			name: string,
+			token: string,
+			id: number,
+			lockfiles: Record<string, string> = {},
+			fields: Partial<Pick<FakeRepository, "branch" | "contents" | "private" | "status">> = {},
+		) {
 			repositories.set(name.toLowerCase(), {
 				id,
 				token,
 				branch: "main",
 				contents: true,
+				private: true,
 				lockfiles,
+				...fields,
 			});
 			return repositories.get(name.toLowerCase()) as FakeRepository;
 		},

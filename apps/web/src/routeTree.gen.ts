@@ -35,6 +35,7 @@ import { Route as WorkspaceSettingsWorkspaceRouteImport } from './routes/$worksp
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiConnectionsWorkspaceRouteImport } from './routes/api/connections/$workspace'
 import { Route as ApiFindingsWorkspaceRouteImport } from './routes/api/findings/$workspace'
+import { Route as ApiIncidentsWorkspaceRouteImport } from './routes/api/incidents/$workspace'
 import { Route as ApiNotificationsWorkspaceRouteImport } from './routes/api/notifications/$workspace'
 import { Route as ApiProtectionWorkspaceRouteImport } from './routes/api/protection/$workspace'
 import { Route as ApiTrackWorkspaceRouteImport } from './routes/api/track/$workspace'
@@ -177,6 +178,11 @@ const ApiFindingsWorkspaceRoute = ApiFindingsWorkspaceRouteImport.update({
   path: '/api/findings/$workspace',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiIncidentsWorkspaceRoute = ApiIncidentsWorkspaceRouteImport.update({
+  id: '/api/incidents/$workspace',
+  path: '/api/incidents/$workspace',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiNotificationsWorkspaceRoute =
   ApiNotificationsWorkspaceRouteImport.update({
     id: '/api/notifications/$workspace',
@@ -241,6 +247,7 @@ export interface FileRoutesByFullPath {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/connections/$workspace': typeof ApiConnectionsWorkspaceRoute
   '/api/findings/$workspace': typeof ApiFindingsWorkspaceRouteWithChildren
+  '/api/incidents/$workspace': typeof ApiIncidentsWorkspaceRoute
   '/api/notifications/$workspace': typeof ApiNotificationsWorkspaceRoute
   '/api/protection/$workspace': typeof ApiProtectionWorkspaceRoute
   '/api/track/$workspace': typeof ApiTrackWorkspaceRoute
@@ -274,6 +281,7 @@ export interface FileRoutesByTo {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/connections/$workspace': typeof ApiConnectionsWorkspaceRoute
   '/api/findings/$workspace': typeof ApiFindingsWorkspaceRouteWithChildren
+  '/api/incidents/$workspace': typeof ApiIncidentsWorkspaceRoute
   '/api/notifications/$workspace': typeof ApiNotificationsWorkspaceRoute
   '/api/protection/$workspace': typeof ApiProtectionWorkspaceRoute
   '/api/track/$workspace': typeof ApiTrackWorkspaceRoute
@@ -310,6 +318,7 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/connections/$workspace': typeof ApiConnectionsWorkspaceRoute
   '/api/findings/$workspace': typeof ApiFindingsWorkspaceRouteWithChildren
+  '/api/incidents/$workspace': typeof ApiIncidentsWorkspaceRoute
   '/api/notifications/$workspace': typeof ApiNotificationsWorkspaceRoute
   '/api/protection/$workspace': typeof ApiProtectionWorkspaceRoute
   '/api/track/$workspace': typeof ApiTrackWorkspaceRoute
@@ -347,6 +356,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/connections/$workspace'
     | '/api/findings/$workspace'
+    | '/api/incidents/$workspace'
     | '/api/notifications/$workspace'
     | '/api/protection/$workspace'
     | '/api/track/$workspace'
@@ -380,6 +390,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/connections/$workspace'
     | '/api/findings/$workspace'
+    | '/api/incidents/$workspace'
     | '/api/notifications/$workspace'
     | '/api/protection/$workspace'
     | '/api/track/$workspace'
@@ -415,6 +426,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/connections/$workspace'
     | '/api/findings/$workspace'
+    | '/api/incidents/$workspace'
     | '/api/notifications/$workspace'
     | '/api/protection/$workspace'
     | '/api/track/$workspace'
@@ -439,6 +451,7 @@ export interface RootRouteChildren {
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiConnectionsWorkspaceRoute: typeof ApiConnectionsWorkspaceRoute
   ApiFindingsWorkspaceRoute: typeof ApiFindingsWorkspaceRouteWithChildren
+  ApiIncidentsWorkspaceRoute: typeof ApiIncidentsWorkspaceRoute
   ApiNotificationsWorkspaceRoute: typeof ApiNotificationsWorkspaceRoute
   ApiProtectionWorkspaceRoute: typeof ApiProtectionWorkspaceRoute
   ApiTrackWorkspaceRoute: typeof ApiTrackWorkspaceRoute
@@ -631,6 +644,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiFindingsWorkspaceRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/incidents/$workspace': {
+      id: '/api/incidents/$workspace'
+      path: '/api/incidents/$workspace'
+      fullPath: '/api/incidents/$workspace'
+      preLoaderRoute: typeof ApiIncidentsWorkspaceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/notifications/$workspace': {
       id: '/api/notifications/$workspace'
       path: '/api/notifications/$workspace'
@@ -753,6 +773,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiConnectionsWorkspaceRoute: ApiConnectionsWorkspaceRoute,
   ApiFindingsWorkspaceRoute: ApiFindingsWorkspaceRouteWithChildren,
+  ApiIncidentsWorkspaceRoute: ApiIncidentsWorkspaceRoute,
   ApiNotificationsWorkspaceRoute: ApiNotificationsWorkspaceRoute,
   ApiProtectionWorkspaceRoute: ApiProtectionWorkspaceRoute,
   ApiTrackWorkspaceRoute: ApiTrackWorkspaceRoute,

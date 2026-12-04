@@ -128,6 +128,18 @@ export interface LockfileEntry {
 	readonly size: number;
 }
 
+export interface RepositoryFile {
+	readonly path: string;
+	readonly sha: string;
+	readonly size: number;
+}
+
+export interface RepositoryFileList {
+	readonly files: readonly RepositoryFile[];
+	/** GitHub listed only part of a very large repository. */
+	readonly truncated: boolean;
+}
+
 export interface LockfileList {
 	readonly lockfiles: readonly LockfileEntry[];
 	/** Lockfiles too large to read. */
@@ -148,13 +160,13 @@ const treeResponse = z.object({
 	),
 });
 
-/** The lockfiles in a commit, outside any node_modules folder that was committed. */
-export async function listLockfiles(
+/** Every blob in a commit, outside any node_modules folder that was committed. */
+export async function listFiles(
 	repo: RepositoryName,
 	commit: string,
 	token: string,
 	options: FetchOptions = {},
-): Promise<LockfileList> {
+): Promise<RepositoryFileList> {
 	if (!/^[0-9a-f]{40,64}$/.test(commit)) {
 		throw new UpstreamError("github", "not_found", "That is not a commit id");
 	}
@@ -166,16 +178,29 @@ export async function listLockfiles(
 		rateLimit,
 	);
 	const { tree, truncated } = await readJson("github", response, treeResponse);
+	const files = tree
+		.filter((item) => item.type === "blob" && !item.path.split("/").includes("node_modules"))
+		.map((item) => ({ path: item.path, sha: item.sha, size: item.size ?? 0 }))
+		.sort((a, b) => (a.path < b.path ? -1 : 1));
+	return { files, truncated };
+}
+
+/** The lockfiles in a commit, outside any node_modules folder that was committed. */
+export async function listLockfiles(
+	repo: RepositoryName,
+	commit: string,
+	token: string,
+	options: FetchOptions = {},
+): Promise<LockfileList> {
+	const { files, truncated } = await listFiles(repo, commit, token, options);
 	const lockfiles: LockfileEntry[] = [];
 	const tooLarge: LockfileEntry[] = [];
-	for (const item of tree) {
-		if (item.type !== "blob" || item.path.split("/").includes("node_modules")) continue;
-		const format = lockfileFormat(item.path);
+	for (const file of files) {
+		const format = lockfileFormat(file.path);
 		if (format === null) continue;
-		const entry = { path: item.path, format, sha: item.sha, size: item.size ?? 0 };
+		const entry = { ...file, format };
 		(entry.size > MAX_LOCKFILE_BYTES ? tooLarge : lockfiles).push(entry);
 	}
-	lockfiles.sort((a, b) => (a.path < b.path ? -1 : 1));
 	return { lockfiles, tooLarge, truncated };
 }
 
@@ -185,6 +210,7 @@ export async function readBlob(
 	sha: string,
 	token: string,
 	options: FetchOptions = {},
+	maxBytes = MAX_LOCKFILE_BYTES,
 ): Promise<string> {
 	if (!/^[0-9a-f]{40,64}$/.test(sha)) {
 		throw new UpstreamError("github", "not_found", "That is not a blob id");
@@ -197,7 +223,7 @@ export async function readBlob(
 		rateLimit,
 	);
 	const length = Number(response.headers.get("content-length"));
-	if (Number.isFinite(length) && length > MAX_LOCKFILE_BYTES) {
+	if (Number.isFinite(length) && length > maxBytes) {
 		await response.body?.cancel();
 		throw new UpstreamError("github", "invalid_response", "github sent a file larger than allowed");
 	}
