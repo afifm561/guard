@@ -193,6 +193,7 @@ function ConnectionRow({
 	const [scanning, setScanning] = useState(false);
 	const [replacing, setReplacing] = useState(false);
 	const [removing, setRemoving] = useState(false);
+	const [changingImpact, setChangingImpact] = useState(false);
 	const outcome = connection.lastScanOutcome;
 	const attention = outcome !== null && NEEDS_ATTENTION.has(outcome);
 	const trafficOutcome = connection.trafficOutcome;
@@ -223,6 +224,18 @@ function ConnectionRow({
 		await router.invalidate();
 	}
 
+	async function toggleCredentialImpact() {
+		setChangingImpact(true);
+		const result = await changeConnections(slug, {
+			action: "credential-impact",
+			id: connection.id,
+			enabled: connection.credentialImpact === "off",
+		});
+		setChangingImpact(false);
+		if (!result.ok) toast.error(result.error);
+		await router.invalidate();
+	}
+
 	return (
 		<li className="space-y-3 p-4">
 			<div className="flex flex-wrap items-start justify-between gap-3">
@@ -239,6 +252,18 @@ function ConnectionRow({
 						<LiveButton variant="outline" size="sm" onClick={scanNow} disabled={scanning}>
 							{scanning ? TEXT.scanning : TEXT.scanNow}
 						</LiveButton>
+						{connection.credentialImpact && (
+							<LiveButton
+								variant="outline"
+								size="sm"
+								onClick={toggleCredentialImpact}
+								disabled={changingImpact}
+							>
+								{connection.credentialImpact === "on"
+									? "Disable credential impact reports"
+									: "Enable credential impact reports"}
+							</LiveButton>
+						)}
 						<Button variant="outline" size="sm" onClick={() => setReplacing(!replacing)}>
 							{TEXT.replaceToken}
 						</Button>

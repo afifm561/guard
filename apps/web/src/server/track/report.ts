@@ -1,4 +1,4 @@
-import { and, eq, exists, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, exists, isNull, lte, ne, or, type SQL, sql } from "drizzle-orm";
 import { type Database, schema } from "../db";
 import { isSealer, sealerFor } from "../secrets";
 import type { SecretsKeySettings } from "../secrets-key";
@@ -20,6 +20,8 @@ const EVENTS_PER_RUN = 150;
 const AFTER_UNKNOWN_KEY = 3_600_000;
 
 const pendingFinding = and(
+	// Credential impact reviews already belong to a canonical Track incident.
+	ne(finding.source, "credential-incident"),
 	isNull(finding.trackState),
 	sql`(${finding.sourceUnconfirmed} = 1 OR (
 		(${finding.sourceState} IS NOT NULL OR ${state} = 'open')

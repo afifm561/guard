@@ -60,10 +60,11 @@ const TEXT = {
 		low: "Low",
 		unknown: "Unknown",
 	} satisfies Record<FindingSeverity, string>,
-	sources: { cloudflare: "Cloudflare", dependency: "Dependencies" } satisfies Record<
-		FindingSource,
-		string
-	>,
+	sources: {
+		cloudflare: "Cloudflare",
+		dependency: "Dependencies",
+		"credential-incident": "Credential incidents",
+	} satisfies Record<FindingSource, string>,
 	statuses: { open: "Open", resolved: "Resolved", dismissed: "Dismissed" } satisfies Record<
 		FindingStatus,
 		string
@@ -78,10 +79,11 @@ const TEXT = {
 	connection: (name: string) => `From ${name}`,
 	fixedIn: (version: string) => `Fixed in ${version}`,
 	noFix: "No fix is known for every version installed.",
-	openIn: { cloudflare: "Open in Cloudflare", dependency: "Read the advisory" } satisfies Record<
-		FindingSource,
-		string
-	>,
+	openIn: {
+		cloudflare: "Open in Cloudflare",
+		dependency: "Read the advisory",
+		"credential-incident": "Open the Track incident",
+	} satisfies Record<FindingSource, string>,
 	dismiss: "Dismiss",
 	dismissTitle: "Dismiss this finding?",
 	dismissBody:

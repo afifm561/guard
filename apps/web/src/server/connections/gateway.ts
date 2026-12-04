@@ -21,6 +21,12 @@ import { allowConnect, allowScanNow } from "../rate-limit";
 import { isSealer, sealerFor } from "../secrets";
 import { supersedeApprovals } from "../track/source-settings";
 import { checkCloudflare, checkGithub } from "./check";
+import {
+	type CredentialImpactSettings,
+	changeCredentialImpactFeed,
+	credentialImpactBinding,
+	credentialImpactTarget,
+} from "./credential-impact-settings";
 import { runScan, type ScanResult, type ScanRun, upstreamOptions } from "./scan";
 import { tokenHint, tokenPlace } from "./tokens";
 
@@ -56,8 +62,12 @@ const firstScan = (run: ScanRun): { scan: ScanSummary | null; scanState: ScanSta
 const UNRECORDED_SCAN =
 	"The scan ran, but what it found could not be saved. Try again in a few minutes.";
 
+const credentialImpactSettings = () => env as typeof env & CredentialImpactSettings;
+
 async function viewsOf(workspaceId: string, only?: string): Promise<ConnectionView[]> {
 	const { connection } = schema;
+	const binding = credentialImpactBinding(credentialImpactSettings());
+	const pilot = binding?.workspaceId === workspaceId ? binding : null;
 	const rows = await db
 		.select({
 			id: connection.id,
@@ -70,6 +80,13 @@ async function viewsOf(workspaceId: string, only?: string): Promise<ConnectionVi
 			lastScanOutcome: connection.lastScanOutcome,
 			nextScanAt: connection.nextScanAt,
 			trafficOutcome: connection.trafficOutcome,
+			githubRepositoryId: connection.githubRepositoryId,
+			impactEnabled: pilot
+				? sql<number>`EXISTS (
+				SELECT 1 FROM credential_impact_feed AS feed
+				WHERE feed.connection_id = connection.id AND feed.organization_id = connection.organization_id
+			)`
+				: sql<number>`0`,
 			// Written out by hand: Drizzle leaves the table off a column in a query of one table, and
 			// `connection_id = id` inside this subquery would then compare the finding with itself.
 			openFindings: sql<number>`(
@@ -84,12 +101,20 @@ async function viewsOf(workspaceId: string, only?: string): Promise<ConnectionVi
 		)
 		.orderBy(connection.addedAt, connection.id)
 		.all();
-	return rows.map((row) => ({
-		...row,
-		addedAt: row.addedAt.getTime(),
-		lastScanAt: row.lastScanAt?.getTime() ?? null,
-		nextScanAt: row.nextScanAt.getTime(),
-	}));
+	return rows.map(({ githubRepositoryId, impactEnabled, ...row }) => {
+		const eligible =
+			pilot &&
+			row.kind === "github" &&
+			githubRepositoryId === pilot.repositoryId &&
+			row.target.toLowerCase() === credentialImpactTarget(pilot);
+		return {
+			...row,
+			addedAt: row.addedAt.getTime(),
+			lastScanAt: row.lastScanAt?.getTime() ?? null,
+			nextScanAt: row.nextScanAt.getTime(),
+			...(eligible && { credentialImpact: impactEnabled ? ("on" as const) : ("off" as const) }),
+		};
+	});
 }
 
 /**
@@ -197,6 +222,20 @@ export async function changeConnections(request: Request, slug: string): Promise
 			return connect(action, workspaceId, member.user.id);
 		case "replace-token":
 			return replaceToken(action, workspaceId);
+		case "credential-impact": {
+			const connection = await ownConnection(workspaceId, action.id);
+			if (!connection) return notFound();
+			const changed = await changeCredentialImpactFeed(
+				db,
+				credentialImpactSettings(),
+				workspaceId,
+				action.id,
+				action.enabled,
+			);
+			return changed
+				? answer({ ok: true })
+				: refused("This connection is outside the credential impact pilot.", 403);
+		}
 		case "scan": {
 			const scanned = await scanNow(member, action.id);
 			if (!scanned.ok) {

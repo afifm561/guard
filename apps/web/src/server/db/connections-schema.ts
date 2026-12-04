@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
 	check,
+	foreignKey,
 	index,
 	integer,
 	primaryKey,
@@ -37,7 +38,7 @@ export type TrafficDimension = (typeof TRAFFIC_DIMENSIONS)[number];
 export const TRACK_STATES = ["filing", "filed", "proposed"] as const;
 export type TrackState = (typeof TRACK_STATES)[number];
 
-export const FINDING_SOURCES = ["cloudflare", "dependency"] as const;
+export const FINDING_SOURCES = ["cloudflare", "dependency", "credential-incident"] as const;
 export type FindingSource = (typeof FINDING_SOURCES)[number];
 
 /**
@@ -163,7 +164,10 @@ export const finding = sqliteTable(
 		uniqueIndex("finding_fingerprint_unique").on(table.organizationId, table.fingerprint),
 		index("finding_connection_idx").on(table.connectionId),
 		index("finding_open_idx").on(table.organizationId, table.resolvedAt),
-		check("finding_source", sql`${table.source} IN ('cloudflare', 'dependency')`),
+		check(
+			"finding_source",
+			sql`${table.source} IN ('cloudflare', 'dependency', 'credential-incident')`,
+		),
 		check(
 			"finding_severity",
 			sql`${table.severity} IN ('critical', 'high', 'moderate', 'low', 'unknown')`,
@@ -171,6 +175,89 @@ export const finding = sqliteTable(
 		check(
 			"finding_dismiss_reason",
 			sql`${table.dismissReason} IS NULL OR length(${table.dismissReason}) <= ${sql.raw(String(MAX_DISMISS_REASON))}`,
+		),
+	],
+);
+
+/** An enabled feed's binding changes on every re-enable. */
+export const credentialImpactFeed = sqliteTable(
+	"credential_impact_feed",
+	{
+		connectionId: text("connection_id")
+			.primaryKey()
+			.references(() => connection.id, { onDelete: "cascade" }),
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		bindingId: text("binding_id").notNull(),
+		enabledAt: integer("enabled_at", { mode: "timestamp_ms" }).notNull(),
+		nextScanAt: integer("next_scan_at", { mode: "timestamp_ms" }).notNull(),
+		scanStartedAt: integer("scan_started_at", { mode: "timestamp_ms" }),
+	},
+	(table) => [
+		uniqueIndex("credential_impact_feed_org_unique").on(table.organizationId),
+		uniqueIndex("credential_impact_feed_binding_unique").on(table.bindingId),
+		index("credential_impact_feed_next_scan_idx").on(table.nextScanAt),
+	],
+);
+
+/** Revisions and their delivery history outlive a disconnected feed. */
+export const credentialImpactRevision = sqliteTable(
+	"credential_impact_revision",
+	{
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		issueKey: text("issue_key").notNull(),
+		revision: integer("revision").notNull(),
+		connectionId: text("connection_id").notNull(),
+		sourceCommit: text("source_commit").notNull(),
+		materialHash: text("material_hash").notNull(),
+		reportJson: text("report_json").notNull(),
+		acceptedAt: integer("accepted_at", { mode: "timestamp_ms" }).notNull(),
+		noticeState: text("notice_state", { enum: ["pending", "quiet", "settled"] }).notNull(),
+	},
+	(table) => [
+		primaryKey({ columns: [table.organizationId, table.issueKey, table.revision] }),
+		check(
+			"credential_impact_revision_number",
+			sql`${table.revision} BETWEEN 1 AND 9007199254740991`,
+		),
+		check(
+			"credential_impact_revision_notice_state",
+			sql`${table.noticeState} IN ('pending', 'quiet', 'settled')`,
+		),
+	],
+);
+
+/** One delivery claim per revision and recipient. */
+export const credentialImpactDelivery = sqliteTable(
+	"credential_impact_delivery",
+	{
+		organizationId: text("organization_id").notNull(),
+		issueKey: text("issue_key").notNull(),
+		revision: integer("revision").notNull(),
+		recipientUserId: text("recipient_user_id").notNull(),
+		state: text("state", { enum: ["claimed", "accepted", "failed", "ambiguous"] }).notNull(),
+		claimedAt: integer("claimed_at", { mode: "timestamp_ms" }).notNull(),
+		settledAt: integer("settled_at", { mode: "timestamp_ms" }),
+	},
+	(table) => [
+		primaryKey({
+			columns: [table.organizationId, table.issueKey, table.revision, table.recipientUserId],
+		}),
+		foreignKey({
+			columns: [table.organizationId, table.issueKey, table.revision],
+			foreignColumns: [
+				credentialImpactRevision.organizationId,
+				credentialImpactRevision.issueKey,
+				credentialImpactRevision.revision,
+			],
+			name: "credential_impact_delivery_revision_fk",
+		}).onDelete("cascade"),
+		check(
+			"credential_impact_delivery_state",
+			sql`${table.state} IN ('claimed', 'accepted', 'failed', 'ambiguous')`,
 		),
 	],
 );
