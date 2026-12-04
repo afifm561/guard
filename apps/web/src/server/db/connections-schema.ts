@@ -212,6 +212,8 @@ export const credentialImpactRevision = sqliteTable(
 		revision: integer("revision").notNull(),
 		connectionId: text("connection_id").notNull(),
 		sourceCommit: text("source_commit").notNull(),
+		sourceIncidentId: text("source_incident_id"),
+		sourceRevision: integer("source_revision"),
 		materialHash: text("material_hash").notNull(),
 		reportJson: text("report_json").notNull(),
 		acceptedAt: integer("accepted_at", { mode: "timestamp_ms" }).notNull(),
@@ -219,6 +221,9 @@ export const credentialImpactRevision = sqliteTable(
 	},
 	(table) => [
 		primaryKey({ columns: [table.organizationId, table.issueKey, table.revision] }),
+		index("credential_impact_source_incident_idx")
+			.on(table.organizationId, table.sourceIncidentId)
+			.where(sql`${table.sourceIncidentId} IS NOT NULL`),
 		check(
 			"credential_impact_revision_number",
 			sql`${table.revision} BETWEEN 1 AND 9007199254740991`,

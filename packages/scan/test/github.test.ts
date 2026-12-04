@@ -8,6 +8,7 @@ import {
 	parseRepositoryName,
 	readBlob,
 	readCredentialImpactSource,
+	readCredentialImpactSourceV2,
 } from "../src/github";
 import { fakeFetch, json } from "./fake-fetch";
 
@@ -210,6 +211,25 @@ function sourceFetch({
 }
 
 describe("readCredentialImpactSource", () => {
+	it("selects only the pinned v2 file when requested and never falls back to v1", async () => {
+		const projection = { version: 2, incidents: [] };
+		const v2 = { ...SOURCE_FILE, path: "security/credential-impact-v2.json" };
+		const { fetch, requests } = sourceFetch({
+			tree: { truncated: false, tree: [SOURCE_FILE, v2] },
+			blob: () => new Response(JSON.stringify(projection)),
+		});
+		await expect(readCredentialImpactSourceV2(REPO, SOURCE_ID, TOKEN, { fetch })).resolves.toEqual({
+			commit: COMMIT,
+			projection,
+		});
+		expect(requests).toHaveLength(4);
+		const missing = sourceFetch();
+		await expect(
+			readCredentialImpactSourceV2(REPO, SOURCE_ID, TOKEN, missing),
+		).rejects.toMatchObject({ failure: "not_found" });
+		expect(missing.requests).toHaveLength(3);
+	});
+
 	it("reads only the designated file by immutable id, commit and blob, disallowing redirects", async () => {
 		const { fetch, requests } = sourceFetch();
 		await expect(readCredentialImpactSource(REPO, SOURCE_ID, TOKEN, { fetch })).resolves.toEqual({

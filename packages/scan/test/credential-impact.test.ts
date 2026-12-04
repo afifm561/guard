@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { type CredentialImpactIncident, parseCredentialImpactProjection } from "../src";
+import {
+	type CredentialImpactIncident,
+	parseCredentialImpactProjection,
+	parseCredentialImpactSourceProjection,
+} from "../src";
 
 const incident: CredentialImpactIncident = {
 	issue: "SEC-7",
@@ -36,6 +40,41 @@ function withRuns(verifiedRuns: unknown, dependency = "different-credential") {
 }
 
 describe("credential impact projection", () => {
+	it("accepts closed v2 source metadata and rejects duplicate or unsafe identity", () => {
+		const { issue, ...facts } = incident;
+		const v2 = {
+			...facts,
+			incidentId: `inc-${"1".repeat(32)}`,
+			observationId: `obs-${"2".repeat(32)}`,
+			materialRevision: 1,
+		};
+		const source = (...incidents: unknown[]) => ({ version: 2, incidents });
+		expect(parseCredentialImpactSourceProjection(source(v2))).toEqual(source(v2));
+		for (const invalid of [
+			source({ ...v2, issue }),
+			source({ ...v2, materialRevision: 2 }),
+			source({ ...v2, revision: 1001 }),
+			source(v2, { ...v2, incidentId: `inc-${"3".repeat(32)}` }),
+			source(v2, { ...v2, observationId: `obs-${"3".repeat(32)}` }),
+			source({ ...v2, impact: [{ ...incident.impact[0], component: issue.toLowerCase() }] }),
+			source({ ...v2, impact: [{ ...incident.impact[0], dependency: "different-credential" }] }),
+			source({
+				...v2,
+				impact: [
+					{
+						...incident.impact[0],
+						dependency: "different-credential",
+						verifiedRuns: [{ ...run, repository: `Example/${issue.toLowerCase()}` }],
+					},
+				],
+			}),
+		]) {
+			expect(() => parseCredentialImpactSourceProjection(invalid)).toThrow(
+				"Invalid credential impact projection",
+			);
+		}
+	});
+
 	it("keeps v1 incidents valid with or without verified runs", () => {
 		const legacy = projection(incident);
 		const verified = withRuns([

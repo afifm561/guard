@@ -1,7 +1,10 @@
 export * from "./cloudflare";
 export {
 	type CredentialImpactIncident,
+	type CredentialImpactSourceIncident,
+	credentialImpactIncidentId,
 	parseCredentialImpactProjection,
+	parseCredentialImpactSourceProjection,
 } from "./credential-impact";
 export * from "./dependencies";
 export * from "./errors";

@@ -1,4 +1,8 @@
-import { parseRepositoryName, type RepositoryName } from "@gateweave/guard-scan";
+import {
+	credentialImpactIncidentId,
+	parseRepositoryName,
+	type RepositoryName,
+} from "@gateweave/guard-scan";
 import { z } from "zod";
 import type { Database } from "../db";
 
@@ -6,6 +10,16 @@ export interface CredentialImpactSettings {
 	/** Deployment-owned pilot binding. With no valid binding, collecting impact is disabled. */
 	CREDENTIAL_IMPACT_SOURCE?: string | undefined;
 }
+
+const incidentMapping = z.strictObject({
+	issue: z.string().regex(/^SEC-[1-9][0-9]{0,5}$/),
+	// Each source journal can contain up to 1000 revisions for one incident.
+	legacyRevision: z
+		.number()
+		.int()
+		.min(0)
+		.max(Number.MAX_SAFE_INTEGER - 1000),
+});
 
 const sourceSchema = z.strictObject({
 	workspaceId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
@@ -23,6 +37,17 @@ const sourceSchema = z.strictObject({
 			.max(80)
 			.refine((value) => !/[\p{Cc}\p{Cf}]/u.test(value)),
 	),
+	projectionV2: z
+		.record(z.string().regex(credentialImpactIncidentId), incidentMapping)
+		.refine((value) => {
+			const entries = Object.values(value);
+			return (
+				entries.length >= 1 &&
+				entries.length <= 20 &&
+				new Set(entries.map(({ issue }) => issue)).size === entries.length
+			);
+		})
+		.optional(),
 });
 
 export interface CredentialImpactBinding {
@@ -30,6 +55,7 @@ export interface CredentialImpactBinding {
 	repositoryId: number;
 	repository: RepositoryName;
 	componentLabels: ReadonlyMap<string, string>;
+	projectionV2?: ReadonlyMap<string, z.infer<typeof incidentMapping>>;
 }
 
 export function credentialImpactBinding(
@@ -40,7 +66,7 @@ export function credentialImpactBinding(
 	try {
 		const parsed = sourceSchema.safeParse(JSON.parse(configured));
 		if (!parsed.success) return null;
-		const { workspaceId, repositoryId, repository, componentLabels } = parsed.data;
+		const { workspaceId, repositoryId, repository, componentLabels, projectionV2 } = parsed.data;
 		const name = parseRepositoryName(repository);
 		if (!name || repository !== `${name.owner}/${name.name}` || !Number.isSafeInteger(repositoryId))
 			return null;
@@ -49,6 +75,7 @@ export function credentialImpactBinding(
 			repositoryId,
 			repository: name,
 			componentLabels: new Map(Object.entries(componentLabels)),
+			...(projectionV2 ? { projectionV2: new Map(Object.entries(projectionV2)) } : {}),
 		};
 	} catch {
 		return null;
