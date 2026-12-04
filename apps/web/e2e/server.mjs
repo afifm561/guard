@@ -49,6 +49,8 @@ const server = spawn(
 	[
 		resolve(root, "node_modules/vite/bin/vite.js"),
 		"preview",
+		"--host",
+		"127.0.0.1",
 		"--port",
 		String(appPort),
 		"--strictPort",

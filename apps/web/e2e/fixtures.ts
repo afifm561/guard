@@ -16,6 +16,19 @@ export const test = base.extend<{ nothingRefused: undefined }>({
 	extraHTTPHeaders: async ({}, use) => {
 		await use(clientHeaders());
 	},
+	// The tests prove a local build against a local database: nothing they do may reach the
+	// network. Service workers stay out of the offline fixture, and only the exact loopback
+	// origin of the test server is reachable — by URL origin equality, never a prefix.
+	context: async ({ browser, baseURL, extraHTTPHeaders }, use) => {
+		const context = await browser.newContext({ extraHTTPHeaders, serviceWorkers: "block" });
+		const allowed = new URL(baseURL ?? "http://127.0.0.1:4762").origin;
+		await context.route(/./, (route) => {
+			const origin = new URL(route.request().url()).origin;
+			return origin === allowed ? route.continue() : route.abort();
+		});
+		await use(context);
+		await context.close();
+	},
 	// A script a page's policy blocks leaves a page that can look right and do nothing, and the Worker
 	// tests see the same HTML either way. So in every test here, a refusal is a failure.
 	nothingRefused: [
