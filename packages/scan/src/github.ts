@@ -1,15 +1,18 @@
 import { z } from "zod";
+import { parseCredentialImpactProjection } from "./credential-impact";
 import { UpstreamError } from "./errors";
 import { apiBase, type FetchOptions, readJson, retryAfterSeconds, send } from "./http";
 import { type LockfileFormat, lockfileFormat } from "./lockfiles";
 
 // GitHub, read with a fine-grained token limited to the repositories someone chose, with
 // "Contents: Read" and nothing more. Guard reads the default branch's file list and its
-// lockfiles, never other files and never writes.
+// lockfiles, plus the designated report from a pinned private repository. It never writes.
 
 const GITHUB_API = "https://api.github.com";
 /** Lockfiles past this are skipped rather than read into a Worker's memory. */
 export const MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
+const CREDENTIAL_IMPACT_PATH = "security/credential-impact.json";
+const MAX_CREDENTIAL_IMPACT_BYTES = 64 * 1024;
 
 export interface RepositoryName {
 	readonly owner: string;
@@ -54,6 +57,25 @@ function rateLimit(response: Response): UpstreamError | null {
 	});
 }
 
+function get(
+	url: string,
+	token: string,
+	options: FetchOptions,
+	{ raw = false, rejectRedirects = false } = {},
+): Promise<Response> {
+	return send(
+		"github",
+		url,
+		{
+			headers: headers(token, raw ? "application/vnd.github.raw+json" : undefined),
+			// Manual keeps credentials off redirect targets on the supported Workers date.
+			...(rejectRedirects && { redirect: "manual" }),
+		},
+		options,
+		rateLimit,
+	);
+}
+
 function repoPath({ owner, name }: RepositoryName, options: FetchOptions): string {
 	if (!OWNER.test(owner) || !NAME.test(name)) {
 		throw new UpstreamError("github", "not_found", "That is not a GitHub repository name");
@@ -82,13 +104,7 @@ export async function getRepository(
 	token: string,
 	options: FetchOptions = {},
 ): Promise<Repository> {
-	const response = await send(
-		"github",
-		repoPath(repo, options),
-		{ headers: headers(token) },
-		options,
-		rateLimit,
-	);
+	const response = await get(repoPath(repo, options), token, options);
 	const data = await readJson("github", response, repositoryResponse);
 	return {
 		id: data.id,
@@ -100,7 +116,8 @@ export async function getRepository(
 	};
 }
 
-const refResponse = z.object({ object: z.object({ sha: z.string().regex(/^[0-9a-f]{40,64}$/) }) });
+const gitSha = z.string().regex(/^[0-9a-f]{40,64}$/);
+const refResponse = z.object({ object: z.object({ sha: gitSha }) });
 
 /** The commit a branch points at, so that a scan reads one consistent snapshot. */
 export async function branchHead(
@@ -110,13 +127,7 @@ export async function branchHead(
 	options: FetchOptions = {},
 ): Promise<string> {
 	const ref = branch.split("/").map(encodeURIComponent).join("/");
-	const response = await send(
-		"github",
-		`${repoPath(repo, options)}/git/ref/heads/${ref}`,
-		{ headers: headers(token) },
-		options,
-		rateLimit,
-	);
+	const response = await get(`${repoPath(repo, options)}/git/ref/heads/${ref}`, token, options);
 	return (await readJson("github", response, refResponse)).object.sha;
 }
 
@@ -136,17 +147,13 @@ export interface LockfileList {
 	readonly truncated: boolean;
 }
 
-const treeResponse = z.object({
-	truncated: z.boolean().catch(false),
-	tree: z.array(
-		z.object({
-			path: z.string(),
-			type: z.string(),
-			sha: z.string(),
-			size: z.number().int().nonnegative().optional(),
-		}),
-	),
+const treeEntry = z.object({
+	path: z.string(),
+	type: z.string(),
+	sha: z.string(),
+	size: z.number().int().nonnegative().optional(),
 });
+const treeResponse = z.object({ truncated: z.boolean().catch(false), tree: z.array(treeEntry) });
 
 /** The lockfiles in a commit, outside any node_modules folder that was committed. */
 export async function listLockfiles(
@@ -158,12 +165,10 @@ export async function listLockfiles(
 	if (!/^[0-9a-f]{40,64}$/.test(commit)) {
 		throw new UpstreamError("github", "not_found", "That is not a commit id");
 	}
-	const response = await send(
-		"github",
+	const response = await get(
 		`${repoPath(repo, options)}/git/trees/${commit}?recursive=1`,
-		{ headers: headers(token) },
+		token,
 		options,
-		rateLimit,
 	);
 	const { tree, truncated } = await readJson("github", response, treeResponse);
 	const lockfiles: LockfileEntry[] = [];
@@ -189,17 +194,125 @@ export async function readBlob(
 	if (!/^[0-9a-f]{40,64}$/.test(sha)) {
 		throw new UpstreamError("github", "not_found", "That is not a blob id");
 	}
-	const response = await send(
-		"github",
-		`${repoPath(repo, options)}/git/blobs/${sha}`,
-		{ headers: headers(token, "application/vnd.github.raw+json") },
-		options,
-		rateLimit,
-	);
+	const response = await get(`${repoPath(repo, options)}/git/blobs/${sha}`, token, options, {
+		raw: true,
+	});
 	const length = Number(response.headers.get("content-length"));
 	if (Number.isFinite(length) && length > MAX_LOCKFILE_BYTES) {
 		await response.body?.cancel();
 		throw new UpstreamError("github", "invalid_response", "github sent a file larger than allowed");
 	}
 	return response.text();
+}
+
+const sourceRepositoryResponse = repositoryResponse.extend({
+	name: z.string().regex(NAME),
+	owner: z.object({ login: z.string().regex(OWNER) }),
+	archived: z.boolean(),
+	visibility: z.string().optional(),
+});
+const sourceGitSha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const sourceRefResponse = z.object({
+	ref: z.literal("refs/heads/main"),
+	object: z.object({ sha: sourceGitSha, type: z.literal("commit") }),
+});
+const sourceTreeResponse = z.object({
+	truncated: z.literal(false),
+	tree: z.array(treeEntry.extend({ mode: z.string().optional() })),
+});
+
+async function readCredentialImpactBody(response: Response, size: number): Promise<unknown> {
+	const stream = response.body;
+	if (!stream || Number(response.headers.get("content-length")) > MAX_CREDENTIAL_IMPACT_BYTES) {
+		void stream?.cancel().catch(() => undefined);
+		throw new Error("Invalid credential impact file size");
+	}
+
+	const reader = stream.getReader();
+	const bytes = new Uint8Array(size);
+	let offset = 0;
+	try {
+		for (;;) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			if (value.byteLength > size - offset) throw new Error("Invalid credential impact file size");
+			bytes.set(value, offset);
+			offset += value.byteLength;
+		}
+	} finally {
+		void reader.cancel().catch(() => undefined);
+		reader.releaseLock();
+	}
+	if (offset !== size) throw new Error("Invalid credential impact file size");
+	return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+}
+
+/** Reads the designated report from one immutable commit of the configured private repository. */
+export async function readCredentialImpactSource(
+	repo: RepositoryName,
+	expectedRepositoryId: number,
+	token: string,
+	options: FetchOptions = {},
+): Promise<{ commit: string; projection: ReturnType<typeof parseCredentialImpactProjection> }> {
+	try {
+		if (
+			!Number.isSafeInteger(expectedRepositoryId) ||
+			expectedRepositoryId <= 0 ||
+			!OWNER.test(repo.owner) ||
+			!NAME.test(repo.name) ||
+			repo.name === "." ||
+			repo.name === ".."
+		) {
+			throw new UpstreamError("github", "forbidden", "Invalid credential impact repository");
+		}
+		const path = `${apiBase(options, "github", GITHUB_API)}/repositories/${expectedRepositoryId}`;
+		const request = (suffix = "", raw = false) =>
+			get(`${path}${suffix}`, token, options, { raw, rejectRedirects: true });
+		const source = await readJson("github", await request(), sourceRepositoryResponse);
+		if (
+			source.id !== expectedRepositoryId ||
+			source.owner.login.toLowerCase() !== repo.owner.toLowerCase() ||
+			source.name.toLowerCase() !== repo.name.toLowerCase() ||
+			!source.private ||
+			source.archived ||
+			source.default_branch !== "main" ||
+			(source.visibility !== undefined && source.visibility !== "private")
+		) {
+			throw new UpstreamError("github", "forbidden", "Invalid credential impact repository");
+		}
+		const ref = await readJson("github", await request("/git/ref/heads/main"), sourceRefResponse);
+		const commit = ref.object.sha;
+		const { tree } = await readJson(
+			"github",
+			await request(`/git/trees/${commit}?recursive=1`),
+			sourceTreeResponse,
+		);
+		const matches = tree.filter(({ path }) => path === CREDENTIAL_IMPACT_PATH);
+		const [file] = matches;
+		if (!file) throw new UpstreamError("github", "not_found", "Missing credential impact file");
+		if (
+			matches.length !== 1 ||
+			file.type !== "blob" ||
+			(file.mode !== "100644" && file.mode !== "100755") ||
+			!sourceGitSha.safeParse(file.sha).success ||
+			file.size === undefined ||
+			file.size > MAX_CREDENTIAL_IMPACT_BYTES
+		) {
+			throw new Error("Invalid credential impact tree entry");
+		}
+		const body = await readCredentialImpactBody(
+			await request(`/git/blobs/${file.sha}`, true),
+			file.size,
+		);
+		return { commit, projection: parseCredentialImpactProjection(body) };
+	} catch (error) {
+		// Network and JSON errors from the shared transport may carry untrusted causes.
+		const upstream = error instanceof UpstreamError ? error : undefined;
+		throw new UpstreamError(
+			"github",
+			upstream?.failure ?? (options.signal?.aborted ? "unavailable" : "invalid_response"),
+			"GitHub credential impact source could not be read",
+			{ status: upstream?.status, retryAfterSeconds: upstream?.retryAfterSeconds },
+		);
+	}
 }

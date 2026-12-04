@@ -1,3 +1,4 @@
+import { parseCredentialImpactProjection } from "@gateweave/guard-scan";
 import { describe, expect, it } from "vitest";
 import { alertEmail, digestEmail, severityCounts, subjectForEmail } from "./emails";
 
@@ -79,6 +80,83 @@ describe("alertEmail", () => {
 			links: {},
 		});
 		expect(email.text).not.toContain("http");
+	});
+});
+
+describe("credential impact alerts", () => {
+	const privateComponent = "omit-this-unmapped-component-abcdefghijk";
+	const privateTitle = "do not serialize the raw title";
+	const privateSubject = "do not serialize the raw subject";
+	const links = {
+		open: "https://guard.example/ws/findings",
+		unsubscribe: "https://guard.example/api/unsubscribe/x",
+	};
+
+	function credentialFinding() {
+		const projection = parseCredentialImpactProjection({
+			version: 1,
+			incidents: [
+				{
+					issue: "SEC-58",
+					revision: 1,
+					observedAt: "2026-12-04T13:29:00Z",
+					severity: "critical",
+					state: "active-exposure",
+					nextAction: "verify-consumers",
+					impact: [
+						{ component: "mailbox-cli", dependency: "confirmed", health: "unknown" },
+						{ component: "deploy-job", dependency: "different-credential", health: "unknown" },
+						{ component: "storefront", dependency: "unknown", health: "reachable" },
+						{ component: privateComponent, dependency: "unknown", health: "unknown" },
+					],
+				},
+			],
+		});
+		const [incident] = projection.incidents;
+		if (!incident) throw new Error("Missing credential impact fixture");
+		return {
+			...finding("critical", privateTitle, privateSubject),
+			credentialImpact: {
+				incident,
+				componentLabels: new Map([
+					["mailbox-cli", "Mail & Reports CLI"],
+					["deploy-job", "Site deployment"],
+					["storefront", "Storefront"],
+				]),
+			},
+		};
+	}
+
+	it("makes evidence, observed service health, and the next step readable", () => {
+		const email = alertEmail({ workspace: "Acme", findings: [credentialFinding()], links });
+		expect(email.subject).toBe("Acme: An exposed credential is still active");
+		expect(email.text).toContain("Evidence checked 2026-12-04 13:29:00 UTC.");
+		expect(email.text).toContain("Confirmed to use this credential: Mail & Reports CLI.");
+		expect(email.text).toContain("Verified to use a different credential: Site deployment.");
+		expect(email.text).toContain("Usage still being checked: Storefront, An unnamed service.");
+		expect(email.text).toContain("Storefront was reachable.");
+		expect(email.text).toContain("Identify every service that still uses the credential.");
+		expect(email.html).toContain("Mail &amp; Reports CLI");
+		expect(email.html).toContain('href="https://track.gateweave.com/gateweave/issue/SEC-58"');
+		expect(email.html).toContain('href="https://guard.example/api/unsubscribe/x"');
+		for (const part of [email.subject, email.text, email.html]) {
+			for (const forbidden of [privateComponent, privateTitle, privateSubject]) {
+				expect(part).not.toContain(forbidden);
+			}
+		}
+	});
+
+	it("keeps the normal findings action and details when an alert contains both types", () => {
+		const email = alertEmail({
+			workspace: "Acme",
+			findings: [finding("high", "A routine finding", "example.com"), credentialFinding()],
+			links,
+		});
+		expect(email.subject).toBe("Acme: 2 new serious findings (1 critical, 1 high)");
+		expect(email.text).toContain("A routine finding (example.com, Main)");
+		expect(email.text).toContain("Credential impact (SEC-58)");
+		expect(email.text).toContain("Open Findings: https://guard.example/ws/findings");
+		expect(email.text).not.toContain(privateTitle);
 	});
 });
 

@@ -146,7 +146,7 @@ export const authRateLimits: NonNullable<BetterAuthRateLimitOptions["customStora
 
 /**
  * Caps how many emails any one address gets, however many clients ask for them. Over the cap,
- * an email is dropped without telling the requester, as a reset for an unknown address is.
+ * a local skip is returned to the caller, which can still keep it silent for the requester.
  */
 export function limitRecipients(mailer: Mailer | undefined): Mailer | undefined {
 	if (!mailer) return undefined;
@@ -158,9 +158,9 @@ export function limitRecipients(mailer: Mailer | undefined): Mailer | undefined 
 			);
 			if (!allowed) {
 				console.warn("email: not sent, this address got too many emails recently");
-				return;
+				return "suppressed";
 			}
-			await mailer.send(email);
+			return mailer.send(email);
 		},
 	};
 }

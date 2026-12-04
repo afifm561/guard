@@ -11,7 +11,9 @@ export interface Email {
 }
 
 export interface Mailer {
-	send(email: Email): Promise<void>;
+	/** Resolves with no value after provider acceptance, or "suppressed" if no send was attempted. */
+	// biome-ignore lint/suspicious/noConfusingVoidType: Provider implementations can return Promise<void>.
+	send(email: Email): Promise<void | "suppressed">;
 }
 
 const address = z.email();

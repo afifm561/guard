@@ -1,7 +1,17 @@
+import type { CredentialImpactBinding } from "../connections/credential-impact-settings";
 import type { Database } from "../db";
 import type { Mailer } from "../email/mailer";
 import type { Message } from "../email/templates";
 import { toRole } from "../workspaces";
+import {
+	claimImpactNotices,
+	type DeliveryOutcome,
+	impactDeliveryError,
+	impactWorkspace,
+	noticeKey,
+	sendableImpactNotices,
+	settleImpactDelivery,
+} from "./credential-impact";
 import { alertEmail, digestEmail, type Told } from "./emails";
 import {
 	ALERT_EVERY_MS,
@@ -22,13 +32,14 @@ export interface NotifyDeps {
 	mailer: Mailer | undefined;
 	/** The app's public origin, which links need. Undefined when the deployment has not set one. */
 	origin: string | undefined;
+	credentialImpact?: CredentialImpactBinding | null;
 }
 
 /** Workspaces one run handles. The rest wait for the next hour: each is a few queries and sends. */
 const WORKSPACES_PER_RUN = 200;
 
 /** Findings that make an alert: open, not dismissed, serious, raised since they were last told. */
-const PENDING = `resolved_at IS NULL AND dismissed_at IS NULL AND severity IN ('critical', 'high')
+const PENDING = `source <> 'credential-incident' AND resolved_at IS NULL AND dismissed_at IS NULL AND severity IN ('critical', 'high')
 	AND (notified_at IS NULL OR notified_at < raised_at)`;
 
 interface Recipient {
@@ -89,20 +100,33 @@ async function sendTo(
 	kind: Kind,
 	workspace: Workspace,
 	recipients: Recipient[],
-	build: (links: Links) => Message,
+	build: (links: Links, recipient: Recipient) => Message | undefined | Promise<Message | undefined>,
+	settle?: (recipient: Recipient, outcome: DeliveryOutcome) => Promise<void>,
 ): Promise<number> {
 	let sent = 0;
 	for (const recipient of recipients) {
+		let outcome: DeliveryOutcome = "failed";
 		try {
 			const { links, headers } = await linksFor(deps, kind, workspace, recipient.userId);
-			await deps.mailer?.send({
-				to: recipient.email,
-				...build(links),
-				...(headers && { headers }),
-			});
-			sent++;
+			const message = await build(links, recipient);
+			if (message) {
+				outcome = "ambiguous";
+				const result = await deps.mailer?.send({
+					to: recipient.email,
+					...message,
+					...(headers && { headers }),
+				});
+				outcome = result === "suppressed" ? "failed" : "accepted";
+				if (outcome === "accepted") sent++;
+			}
+		} catch (error) {
+			// No address or provider error body belongs in the status or logs.
+			if (outcome === "ambiguous") outcome = impactDeliveryError(error);
+		}
+		try {
+			await settle?.(recipient, outcome);
 		} catch {
-			// The mailer has logged why, by code. Nothing here may carry an address.
+			console.error("Credential impact delivery status could not be recorded");
 		}
 	}
 	return sent;
@@ -136,9 +160,19 @@ export async function sendAlerts(
 		)
 		.bind(stale)
 		.all<{ organization_id: string }>();
+	let impactId: string | undefined;
+	if (deps.credentialImpact) {
+		try {
+			impactId = await impactWorkspace(db, deps.credentialImpact, now);
+		} catch {
+			console.error("Credential impact alert eligibility could not be read");
+		}
+	}
+	const candidates = new Set(results.map(({ organization_id }) => organization_id));
+	if (impactId) candidates.add(impactId);
 	let workspaces = 0;
 	let sent = 0;
-	for (const { organization_id: id } of results) {
+	for (const id of candidates) {
 		// The slot comes first, in one statement, so that two runs at once cannot both take it.
 		const slot = await db.$client
 			.prepare(
@@ -158,7 +192,7 @@ export async function sendAlerts(
 			.bind(id, stale, now)
 			.all<{ severity: string; title: string; subject: string; connection_id: string }>();
 		const workspace = await workspaceOf(db, id);
-		if (told.length === 0 || !workspace) continue;
+		if (!workspace || (told.length === 0 && id !== impactId)) continue;
 		const { results: connections } = await db.$client
 			.prepare("SELECT id, name FROM connection WHERE organization_id = ?1")
 			.bind(id)
@@ -172,10 +206,68 @@ export async function sendAlerts(
 				connection: names.get(row.connection_id) ?? "",
 			}))
 			.sort((a, b) => Number(a.severity !== "critical") - Number(b.severity !== "critical"));
-		const recipients = await recipientsOf(db, id, "alert");
+		const eligible = await recipientsOf(db, id, "alert");
+		const recipients = Array.from(new Map(eligible.map((one) => [one.userId, one])).values());
+		const impact =
+			id === impactId && deps.credentialImpact
+				? await claimImpactNotices(
+						db,
+						deps.credentialImpact,
+						recipients.map(({ userId }) => userId),
+						now,
+					).catch(() => {
+						console.error("Credential impact alerts could not be claimed");
+						return undefined;
+					})
+				: undefined;
+		if (!findings.length && !impact?.notices.length) continue;
+		const byRecipient = new Map<string, Set<string>>();
+		for (const row of impact?.claims ?? []) {
+			const selected = byRecipient.get(row.recipient_user_id) ?? new Set<string>();
+			selected.add(noticeKey(row));
+			byRecipient.set(row.recipient_user_id, selected);
+		}
+		const noticesFor = (userId: string) => {
+			const selected = byRecipient.get(userId);
+			return impact?.notices.filter((entry) => selected?.has(noticeKey(entry))) ?? [];
+		};
+		const sendable = new Map<string, Set<string>>();
 		workspaces++;
-		sent += await sendTo(deps, "alert", workspace, recipients, (links) =>
-			alertEmail({ workspace: workspace.name, findings, links }),
+		sent += await sendTo(
+			deps,
+			"alert",
+			workspace,
+			recipients,
+			async (links, recipient) => {
+				const noticed = noticesFor(recipient.userId);
+				const allowed =
+					impact?.bindingId && deps.credentialImpact && noticed.length
+						? await sendableImpactNotices(
+								db,
+								deps.credentialImpact,
+								impact.bindingId,
+								recipient,
+								noticed,
+							)
+						: new Set<string>();
+				sendable.set(recipient.userId, allowed);
+				const shown = [
+					...noticed.filter((item) => allowed.has(noticeKey(item))).map(({ finding }) => finding),
+					...findings,
+				];
+				return shown.length
+					? alertEmail({ workspace: workspace.name, findings: shown, links })
+					: undefined;
+			},
+			async ({ userId }, outcome) => {
+				const noticed = noticesFor(userId);
+				if (!noticed.length) return;
+				const allowed = sendable.get(userId);
+				const attempted = noticed.filter((item) => allowed?.has(noticeKey(item)));
+				const withheld = noticed.filter((item) => !allowed?.has(noticeKey(item)));
+				if (attempted.length) await settleImpactDelivery(db, id, userId, attempted, now, outcome);
+				if (withheld.length) await settleImpactDelivery(db, id, userId, withheld, now, "failed");
+			},
 		);
 	}
 	return { workspaces, sent };
@@ -225,7 +317,7 @@ export async function digestNumbers(
 				`SELECT f.severity, f.title, f.subject, c.name AS connection
 				FROM finding f JOIN connection c ON c.id = f.connection_id
 				WHERE f.organization_id = ?1 AND f.resolved_at IS NULL AND f.dismissed_at IS NULL
-					AND f.raised_at > ?2
+					AND f.source <> 'credential-incident' AND f.raised_at > ?2
 				ORDER BY CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'moderate' THEN 2
 					WHEN 'low' THEN 3 ELSE 4 END, f.raised_at DESC, f.id LIMIT 5`,
 			)

@@ -389,7 +389,7 @@ async function apply(
 ): Promise<ScanResult> {
 	const { results: known } = await db.$client
 		.prepare(
-			"SELECT id, fingerprint, resolved_at, raised_at, subject FROM finding WHERE connection_id = ?1",
+			"SELECT id, fingerprint, resolved_at, raised_at, subject FROM finding WHERE connection_id = ?1 AND source <> 'credential-incident'",
 		)
 		.bind(connection.id)
 		.all<Known>();

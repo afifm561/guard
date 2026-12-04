@@ -12,7 +12,8 @@ export const MAX_NAME = 100;
 
 export type ConnectionKind = "cloudflare" | "github";
 export type FindingSeverity = "critical" | "high" | "moderate" | "low" | "unknown";
-export type FindingSource = "cloudflare" | "dependency";
+export const SOURCES = ["cloudflare", "dependency", "credential-incident"] as const;
+export type FindingSource = (typeof SOURCES)[number];
 export type FindingStatus = "open" | "resolved" | "dismissed";
 
 export const SEVERITIES: readonly FindingSeverity[] = [
@@ -22,7 +23,6 @@ export const SEVERITIES: readonly FindingSeverity[] = [
 	"low",
 	"unknown",
 ];
-export const SOURCES: readonly FindingSource[] = ["cloudflare", "dependency"];
 export const STATUSES: readonly FindingStatus[] = ["open", "resolved", "dismissed"];
 
 const id = z.string().min(1).max(64);
@@ -64,6 +64,7 @@ export const ConnectionAction = z.discriminatedUnion("action", [
 		token: tokenField,
 	}),
 	z.object({ action: z.literal("replace-token"), id, token: tokenField }),
+	z.strictObject({ action: z.literal("credential-impact"), id, enabled: z.boolean() }),
 	z.object({ action: z.literal("scan"), id }),
 	z.object({ action: z.literal("remove"), id }),
 ]);
@@ -91,7 +92,7 @@ export const FINDINGS_PER_PAGE = 500;
 
 export const FindingFilters = z.object({
 	severity: z.enum(["critical", "high", "moderate", "low", "unknown"]).optional().catch(undefined),
-	source: z.enum(["cloudflare", "dependency"]).optional().catch(undefined),
+	source: z.enum(SOURCES).optional().catch(undefined),
 	status: z.enum(["open", "resolved", "dismissed"]).optional().catch(undefined),
 	page: z.coerce.number().int().min(1).optional().catch(undefined),
 });
@@ -114,6 +115,8 @@ export interface ConnectionView {
 	lastScanOutcome: string | null;
 	nextScanAt: number;
 	openFindings: number;
+	/** Present only on the workspace connection designated by the deployment for this pilot. */
+	credentialImpact?: "on" | "off";
 	/**
 	 * How reading WAF and bot traffic went, for a Cloudflare connection: `ok` or a failure kind.
 	 * Null for a repository, and until the first scan has run.
