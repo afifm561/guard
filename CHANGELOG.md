@@ -8,6 +8,83 @@ read its entry before updating a self-hosted copy.
 Each version's [GitHub release](https://github.com/gateweavehq/guard/releases) carries the same
 notes. Publishing a release deploys it.
 
+## [0.7.0] - 2026-12-04
+
+The findings list now pages past the first 500 rows, findings can carry Cloudflare's remediation
+guidance, and the MCP server offers ready security prompts as starting points. This release also
+tightens the account links Guard emails. It has two migrations: one additive, and one that ends
+outstanding password reset links — anyone holding one asks for a fresh link after updating.
+
+### Added
+
+- **The findings list pages.** It stopped at the first 500 rows, so later findings could not be
+  dismissed or filed from the interface. Previous and next links move through the list in its
+  stable order and preserve the active filters; changing a filter returns to the first page, and
+  the range shown reflects the page rather than implying only its length exists.
+  ([#65](https://github.com/gateweavehq/guard/pull/65))
+- **Findings carry Cloudflare's remediation guidance.** Where Cloudflare offers guidance for a
+  finding, Guard stores it as bounded finding text and shows it in the findings page and in
+  read-only MCP answers. Existing findings are preserved by the migration below.
+  ([#55](https://github.com/gateweavehq/guard/pull/55))
+- **Ready security prompts in MCP.** The server now offers starting points for finding triage,
+  traffic investigation and single-finding review. The prompts use only the existing read-only
+  tools, carry no workspace data, and keep Guard's trust and role boundaries explicit.
+  ([#57](https://github.com/gateweavehq/guard/pull/57))
+- **A quickstart for a first deployment.**
+  [docs/quickstart.md](https://github.com/gateweavehq/guard/blob/main/docs/quickstart.md) walks a
+  self-hoster from a fresh checkout to a connected Cloudflare account: resource names, recovering
+  an existing key, and what the first scan shows.
+  ([#48](https://github.com/gateweavehq/guard/pull/48))
+
+### Fixed
+
+- **One failed scan no longer stops the hour.** A failed claim or scan for one connection is now
+  isolated: the hour's remaining scans, reports and alerts still run.
+  ([#64](https://github.com/gateweavehq/guard/pull/64))
+- **Managed WAF plan defaults are no longer misread.** A zone without an explicit managed-rules
+  deployment can still be covered by Cloudflare's plan default; Guard no longer reports such a
+  zone as unprotected, while explicit deployments, disabled rules and unreadable evidence keep
+  their distinct meanings. ([#73](https://github.com/gateweavehq/guard/pull/73))
+- **Incomplete traffic comparisons are qualified.** The traffic investigation prompt no longer
+  treats unread days or a missing percentage as a clean week-over-week comparison; it reads the
+  coverage fields and daily states before judging movement.
+  ([#74](https://github.com/gateweavehq/guard/pull/74))
+- **Requests are refused when the session cannot be read,** rather than treated as signed out.
+  ([#53](https://github.com/gateweavehq/guard/pull/53))
+- **Account links are read in the browser and cleaned up there.** Guard reads new password
+  reset and invitation links in the browser, then clears the sensitive link values from the
+  address bar. The server stores hashed reset identifiers. Reset links issued before this update
+  expire. Existing invitations remain usable until they expire. A reset submission is tied to the
+  link the browser shows, and invitation handoffs are kept apart.
+  ([#58](https://github.com/gateweavehq/guard/pull/58),
+  [#59](https://github.com/gateweavehq/guard/pull/59),
+  [#68](https://github.com/gateweavehq/guard/pull/68),
+  [#69](https://github.com/gateweavehq/guard/pull/69),
+  [#71](https://github.com/gateweavehq/guard/pull/71))
+- **The `ws` security advisory is patched** by moving the affected transitive dependencies to
+  8.23.0 ([c2a0815](https://github.com/gateweavehq/guard/commit/c2a0815)).
+
+### Changed
+
+- **Runtime and development dependencies moved,** including a coordinated Better Auth update and
+  pinned build tooling ([#51](https://github.com/gateweavehq/guard/pull/51)), and the transitive
+  `cross-spawn` resolution refreshed within 7.x
+  ([#72](https://github.com/gateweavehq/guard/pull/72)). Read their release notes if you run your
+  own copy; neither change adds or renames a binding, a variable or a secret.
+
+### If you run your own
+
+- **Two migrations apply automatically at deploy.** The first adds a nullable column for
+  remediation text and preserves every existing finding. The second ends outstanding password
+  reset links: links asked for before reset identifiers were hashed cannot be carried over, so
+  anyone in the middle of a reset asks for a fresh link after you update. Nothing else is needed.
+- **No new or renamed variable, secret or binding.** Deploy as usual, with `pnpm install` first
+  so the new dependency versions are installed.
+- The secrets preflight in Gateweave's own deploy workflow
+  ([#70](https://github.com/gateweavehq/guard/pull/70)) and the commit scanning in its CI
+  ([#76](https://github.com/gateweavehq/guard/pull/76)) change only those workflows; a self-hosted
+  copy needs nothing for them.
+
 ## [0.6.2] - 2026-11-27
 
 Guard now has an MCP reference page, and its runtime dependencies moved to newer patch and minor
