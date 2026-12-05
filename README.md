@@ -35,16 +35,16 @@ your own Cloudflare account instead, see [docs/self-hosting.md](docs/self-hostin
 
 ## Scripts
 
-| Command          | What it does                                              |
-| ---------------- | --------------------------------------------------------- |
-| `pnpm dev`       | Run the app locally with Workers, D1 and Durable Objects  |
-| `pnpm doctor`    | Check the local toolchain and setup                       |
-| `pnpm check`     | Lint and format check (Biome)                             |
-| `pnpm format`    | Apply formatting and safe lint fixes                      |
-| `pnpm typecheck` | Type-check every package                                  |
-| `pnpm test`      | Run every test suite                                      |
-| `pnpm build`     | Production build                                          |
-| `pnpm verify`    | Everything CI runs: check, typecheck, test and build      |
+| Command          | What it does                                             |
+| ---------------- | -------------------------------------------------------- |
+| `pnpm dev`       | Run the app locally with Workers, D1 and Durable Objects |
+| `pnpm doctor`    | Check the local toolchain and setup                      |
+| `pnpm check`     | Lint and format check (Biome)                            |
+| `pnpm format`    | Apply formatting and safe lint fixes                     |
+| `pnpm typecheck` | Type-check every package                                 |
+| `pnpm test`      | Run every test suite                                     |
+| `pnpm build`     | Production build                                         |
+| `pnpm verify`    | Everything CI runs: check, typecheck, test and build     |
 
 To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as
 [SECURITY.md](SECURITY.md) describes.
